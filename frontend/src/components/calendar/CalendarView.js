@@ -19,6 +19,8 @@ import {
 } from '../../config/calendarConfig';
 import './CalendarView.css';
 import CalendarHeader from './ux/CalendarHeader';
+import CalendarFilters from './ux/CalendarFilters';
+import { filterCalendar, localDateKey, periodDates } from './utils/calendarFilters';
 
 /**
  * Основной компонент календаря
@@ -30,6 +32,7 @@ const CalendarView = ({
   doctors = [],
   currentDate,
   onDateChange,
+  onVisibleRangeChange,
   user,
   onSlotClick,
   onEditAppointment,
@@ -41,22 +44,19 @@ const CalendarView = ({
   unblockAppointmentUpdates,
   canEdit = false
 }) => {
-  // 🔍 ОТЛАДКА: Логируем данные которые приходят в CalendarView
-  console.log('📅 CalendarView RENDER:', {
-    appointmentsCount: appointments.length,
-    roomsCount: rooms.length,
-    patientsCount: patients.length,
-    doctorsCount: doctors.length,
-    currentDate: currentDate?.toISOString?.(),
-    canEdit
-  });
-  
-  if (appointments.length > 0) {
-    console.log('📋 Первая запись:', appointments[0]);
-  }
-  
-  // Состояние для подсветки слота при drag over
   const [dragOverSlot, setDragOverSlot] = useState(null);
+  const [period, setPeriod] = useState(1);
+  const [specialty, setSpecialty] = useState('');
+  const [selectedDoctorIds, setSelectedDoctorIds] = useState(null);
+  const safeCurrentDate = currentDate || new Date();
+  const dates = periodDates(safeCurrentDate, period);
+  const dateFrom = localDateKey(dates[0]);
+  const dateTo = localDateKey(dates[dates.length - 1]);
+  useEffect(() => {
+    onVisibleRangeChange?.({date_from: dateFrom, date_to: dateTo});
+  }, [dateFrom, dateTo, onVisibleRangeChange]);
+  const filtered = filterCalendar({rooms, appointments, doctors, dates, specialty, selectedDoctorIds});
+  const filterControls = <CalendarFilters doctors={doctors} specialty={specialty} onSpecialtyChange={setSpecialty} selectedDoctorIds={selectedDoctorIds} onDoctorsChange={setSelectedDoctorIds} />;
   
   // Состояние для полноэкранного режима
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -86,37 +86,11 @@ const CalendarView = ({
     // Выбранный кабинет в мобильном режиме (по умолчанию первый)
     const [selectedRoomId, setSelectedRoomId] = useState(null);
     useEffect(() => {
-      if (selectedRoomId === null && rooms.length > 0) {
-        setSelectedRoomId(rooms[0].id);
-      }
-      if (selectedRoomId !== null && rooms.length > 0 && !rooms.some(r => r.id === selectedRoomId)) {
-        setSelectedRoomId(rooms[0].id);
-      }
-    }, [rooms, selectedRoomId]);
-
-    // Отображаемые кабинеты: на мобильном — только выбранный, на десктопе — все
-    const displayRooms = isMobile && selectedRoomId
-      ? rooms.filter(r => r.id === selectedRoomId)
-      : rooms;
-
-    // Все кабинеты для выпадающего списка (без повторов по id)
-    const roomOptions = useMemo(() => {
-      const seen = new Set();
-      return rooms.filter(r => {
-        if (seen.has(r.id)) return false;
-        seen.add(r.id);
-        return true;
-      });
-    }, [rooms]);
-
-    // Текущее имя кабинета для селектора
-    const selectedRoomName = useMemo(() => {
-      const room = rooms.find(r => r.id === selectedRoomId);
-      return room?.name || '—';
-    }, [rooms, selectedRoomId]);
-  
-  // Устанавливаем текущую дату по умолчанию если не передана
-  const safeCurrentDate = currentDate || new Date();
+      if (selectedRoomId !== null && !filtered.rooms.some(r => String(r.id) === selectedRoomId)) setSelectedRoomId(null);
+    }, [rooms, selectedRoomId, specialty, selectedDoctorIds, currentDate, period]);
+    const displayRooms = isMobile && selectedRoomId && !filtered.active
+      ? filtered.rooms.filter(r => String(r.id) === selectedRoomId) : filtered.rooms;
+    const roomOptions = filtered.rooms;
 
   // Генерируем временные слоты (шаг по умолчанию — 30 минут)
   const timeSlots = useMemo(() => 
@@ -177,9 +151,10 @@ const CalendarView = ({
 
   // Рендер grid календаря (переиспользуемый)
   const renderCalendarGrid = () => (
-      <div className={`calendar-grid flex ${themeClasses.border.default} border-b`} style={{ '--curai-calendar-slot-height': `${SLOT_HEIGHT_PX}px` }}>
+      <div className={`calendar-grid flex calendar-filtered ${period > 1 ? 'calendar-multiday' : ''} ${themeClasses.border.default} border-b`} style={{ '--curai-calendar-slot-height': `${SLOT_HEIGHT_PX}px` }}>
         {/* Колонка времени — фиксированная (sticky left) */}
         <div className={`calendar-time-column-sticky w-20 flex-shrink-0 border-r ${themeClasses.border.light} calendar-time-column`}>
+{period > 1 && <div className="calendar-period-spacer" />}
 <div className={`h-16 border-b border-l ${themeClasses.border.default} ${themeClasses.bg.secondary} flex items-center justify-center font-semibold ${themeClasses.text.primary} calendar-time-header`}>
           Время
         </div>
@@ -197,30 +172,32 @@ const CalendarView = ({
                   Нет доступных кабинетов
                 </div>
               ) : (
-                displayRooms.map((room) => (
+                dates.map(date => <section className="calendar-period-day" key={localDateKey(date)} data-calendar-date={localDateKey(date)}>
+                {period > 1 && <div className="calendar-period-date">{date.toLocaleDateString('ru-RU',{weekday:'short',day:'numeric',month:'long'})}</div>}
+                <div className="calendar-period-rooms">{displayRooms.map((room) => (
                   <TimeGrid
               key={room.id}
               room={room}
               timeSlots={timeSlots}
-              currentDate={safeCurrentDate}
-              appointments={appointments}
+              currentDate={date}
+              appointments={filtered.appointments}
               patients={patients}
               doctors={doctors}
               getAvailableDoctorForSlot={getAvailableDoctorForSlot}
               getStatusColor={getStatusColor}
               isSlotOccupied={isSlotOccupiedWrapper}
               canEdit={canEdit}
-              onSlotClick={onSlotClick}
+              onSlotClick={canEdit ? onSlotClick : undefined}
               onEditAppointment={onEditAppointment}
               onStatusChange={onStatusChange}
-              onDragOver={dragDropManager.handleDragOver}
+              onDragOver={(e, roomId, time) => { e.preventDefault(); e.stopPropagation(); setDragOverSlot(roomId && time ? `${localDateKey(date)}-${roomId}-${time}` : null); }}
               onDragEnter={(e) => { e.preventDefault(); e.stopPropagation(); }}
-              onDrop={dragDropManager.handleDrop}
+              onDrop={canEdit ? (e,roomId,dateKey,time) => { if (getAvailableDoctorForSlot(room,dateKey,time)) dragDropManager.handleDrop(e,roomId,dateKey,time); } : undefined}
               onDragStart={dragDropManager.handleDragStart}
               onDragEnd={dragDropManager.handleDragEnd}
               dragOverSlot={dragOverSlot}
             />
-          ))
+          ))}</div></section>)
         )}
       </div>
     </div>
@@ -230,8 +207,9 @@ const CalendarView = ({
   if (isFullscreen) {
     return (
       <div className="curai-calendar-fullscreen fixed inset-0 z-50 flex flex-col">
-        <CalendarHeader fullscreen currentDate={safeCurrentDate} onDateChange={onDateChange}
+        <CalendarHeader fullscreen currentDate={safeCurrentDate} onDateChange={onDateChange} period={period} onPeriodChange={setPeriod}
           onNewAppointment={canEdit ? onNewAppointment : null} onToggleFullscreen={toggleFullscreen} />
+        {filterControls}
         <div className="calendar-main-scroll flex-1 overflow-y-auto overflow-x-auto p-4">
           {renderCalendarGrid()}
         </div>
@@ -244,21 +222,23 @@ const CalendarView = ({
         {/* Основной календарь */}
         <div className="flex-1 min-w-0">
           <div className={`calendar-container calendar-view-panel rounded-2xl ${themeClasses.shadow.default}`}>
-            <CalendarHeader currentDate={safeCurrentDate} onDateChange={onDateChange}
+            <CalendarHeader currentDate={safeCurrentDate} onDateChange={onDateChange} period={period} onPeriodChange={setPeriod}
               onNewAppointment={canEdit ? onNewAppointment : null}
               onToggleFullscreen={isMobile ? null : toggleFullscreen} />
 
+            {filterControls}
             <div className="curai-calendar-body">
               {/* Мобильный тулбар: выбор кабинета */}
-                                        {isMobile && (
+                                        {isMobile && !filtered.active && (
                                                                                     <div className="relative flex items-center justify-between calendar-mobile-toolbar">
                                 <div className="flex items-center gap-2">
                                   <label className="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">Кабинет:</label>
                                   <select
                                     value={selectedRoomId || ''}
-                                    onChange={(e) => setSelectedRoomId(e.target.value)}
+                                    onChange={(e) => setSelectedRoomId(e.target.value || null)}
                                     className="border border-gray-300 dark:border-gray-600 rounded-lg px-2 py-1.5 text-sm bg-white dark:bg-gray-800"
                                   >
+                                    <option value="">Все кабинеты</option>
                                     {roomOptions.map(r => (
                                       <option key={r.id} value={r.id}>{r.name}</option>
                                     ))}

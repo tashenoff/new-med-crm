@@ -4,6 +4,7 @@ import { downloadPatientDocument } from '../../utils/documentDownload';
 import { canAction, permissionProps as documentPermissionProps } from '../../utils/permissions';
 import React, { useState, useEffect, useRef } from 'react';
 import { formatPhoneChange } from '../../hooks/phoneFormatter';
+import { useIinBirthDate } from '../../hooks/useIinBirthDate';
 import { appointmentPayment } from '../../utils/accountingLedger';
 import { useAppointmentSource } from '../../hooks/useAppointmentSource';
 import { useBookingTime } from '../../hooks/useBookingTime';
@@ -132,6 +133,9 @@ const [sources, setSources] = useState([]);
     source_id: '',
     referrer: '',
     notes: ''
+  });
+  const iinBirthDate = useIinBirthDate(newPatientForm, setNewPatientForm, {
+    enabled: show && showNewPatientForm
   });
   // Храним только что созданного пациента отдельно (решает проблему race condition с props)
   const [justCreatedPatient, setJustCreatedPatient] = useState(null);
@@ -1211,14 +1215,14 @@ const handleCreateNewPatient = async (e) => {
                   type="text"
                   placeholder="ИИН"
                   value={newPatientForm.iin}
-                  onChange={(e) => setNewPatientForm({ ...newPatientForm, iin: e.target.value })}
+                  onChange={(e) => iinBirthDate.changeIin(e.target.value)}
                   className="px-3 py-2 border border-curai-control rounded-md text-sm"
                 />
                 <input
                   type="date"
                   placeholder="Дата рождения"
                   value={newPatientForm.birth_date}
-                  onChange={(e) => setNewPatientForm({ ...newPatientForm, birth_date: e.target.value })}
+                  onChange={(e) => iinBirthDate.changeBirthDate(e.target.value)}
                   className="px-3 py-2 border border-curai-control rounded-md text-sm"
                 />
                 <select

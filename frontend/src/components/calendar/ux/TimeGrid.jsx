@@ -111,12 +111,12 @@ const TimeGrid = ({
               availableDoctor={availableDoctor}
               isOccupied={isOccupied}
               canEdit={canEdit}
-              onSlotClick={onSlotClick}
+              onSlotClick={canEdit ? onSlotClick : () => {}}
               onDragOver={onDragOver}
               onDrop={onDrop}
               onEditAppointment={onEditAppointment}
               dragOverSlot={dragOverSlot}
-              isDragOver={dragOverSlot === `${room.id}-${time}`}
+              isDragOver={dragOverSlot === `${dateString}-${room.id}-${time}`}
             />
             
             {/* Карточка записи */}

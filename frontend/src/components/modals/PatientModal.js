@@ -18,6 +18,7 @@ import { openWhatsAppChat, normalizeWhatsAppPhone } from '../../utils/openWhatsA
 import { FaWhatsapp, FaUser, FaStethoscope, FaFileAlt, FaClipboardList, FaCreditCard, FaCalendarAlt, FaChevronDown, FaChevronRight, FaNotesMedical, FaUserMd, FaFileMedical, FaPuzzlePiece, FaFlask } from 'react-icons/fa';
 import { useGlobalRefresh } from '../../hooks/useGlobalRefresh';
 import { usePhoneInput } from '../../hooks/usePhoneInput';
+import { useIinBirthDate } from '../../hooks/useIinBirthDate';
 import { formatPatientPhone } from '../../utils/patientPhone';
 import { patientOriginLabel, visiblePatientNotes } from '../../utils/patientOrigin';
 import LeadAttributionFields from '../crm/leads/LeadAttributionFields';
@@ -100,6 +101,11 @@ const PatientModal = ({
       : { ...patientForm, ...updates };
     setPatientForm(patientFormForSession(updatedForm));
   };
+
+  const iinBirthDate = useIinBirthDate(patientForm, safeSetPatientForm, {
+    enabled: show && !editingItem,
+    sessionKey: setPatientForm
+  });
 
   // Глобальное обновление для синхронизации со страницей пациентов
   const { refreshTreatmentPlans } = useGlobalRefresh();
@@ -1020,7 +1026,7 @@ const PatientModal = ({
                 type="text"
                 placeholder="ИИН"
                 value={patientForm.iin || ''}
-                onChange={(e) => safeSetPatientForm({ iin: e.target.value })}
+                onChange={(e) => iinBirthDate.changeIin(e.target.value)}
                 className={inputClasses}
               />
 
@@ -1028,7 +1034,7 @@ const PatientModal = ({
                 type="date"
                 placeholder="Дата рождения"
                 value={patientForm.birth_date || ''}
-                onChange={(e) => safeSetPatientForm({ birth_date: e.target.value })}
+                onChange={(e) => iinBirthDate.changeBirthDate(e.target.value)}
                 className={inputClasses}
               />
             </div>

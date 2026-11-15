@@ -1,5 +1,5 @@
 import { sendAppointmentStatus } from '../utils/appointmentStatus';
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import axios from 'axios';
 import { handleApiError } from '../api/config';
 import { appointmentPayment, ledgerCommands } from '../utils/accountingLedger';
@@ -37,38 +37,38 @@ const cleanAppointmentData = (appointmentData) => {
   return cleanData;
 };
 
-export const useAppointments = () => {
+export const useAppointments = (visibleRange) => {
+  // Keep refresh stable: callbacks captured by open modals still read the latest range.
+  const dateFrom = visibleRange?.date_from || '';
+  const dateTo = visibleRange?.date_to || '';
+  const rangeKey = `${dateFrom}/${dateTo}`;
+  const requestRef = useRef({ key: rangeKey, sequence: 0, params: undefined });
+  if (requestRef.current.key !== rangeKey) {
+    requestRef.current.key = rangeKey;
+    requestRef.current.sequence += 1; // Invalidate an old response before effects run.
+  }
+  requestRef.current.params = dateFrom && dateTo ? { date_from: dateFrom, date_to: dateTo } : undefined;
+  useEffect(() => () => { requestRef.current.sequence += 1; }, []);
   const [appointments, setAppointments] = useState([]);
   const [loading, setLoading] = useState(false);
 
-  // Простая обертка для setAppointments
-  const setAppointmentsWithLog = (newAppointments) => {
-    console.log(`📊 APPOINTMENTS UPDATE: ${appointments.length} -> ${newAppointments.length} записей`);
-    setAppointments(newAppointments);
-  };
-
-  // Получить все записи
   const fetchAppointments = useCallback(async () => {
+    const request = ++requestRef.current.sequence;
+    const params = requestRef.current.params;
     setLoading(true);
     try {
-      console.log('🔄 useAppointments: fetchAppointments - загружаем с сервера', `${API}/appointments`);
-      const response = await axios.get(`${API}/appointments`);
-      console.log('🔄 useAppointments: fetchAppointments - получили', response.data.length, 'записей');
-      
-      if (response.data.length > 0) {
-        console.log('🔄 useAppointments: Первая запись из ответа:', response.data[0]);
-        console.log('🔄 useAppointments: Все записи:', response.data);
-      } else {
-        console.warn('⚠️ useAppointments: Сервер вернул пустой массив записей!');
-      }
-      
-      setAppointmentsWithLog(response.data);
+      // No doctor filter: collision checks need every appointment in the period.
+      const response = params
+        ? await axios.get(`${API}/appointments`, { params })
+        : await axios.get(`${API}/appointments`);
+      if (request !== requestRef.current.sequence) return;
+      setAppointments(response.data);
+      return response.data;
     } catch (error) {
-      console.error('❌ useAppointments: Ошибка при загрузке записей:', error);
-      console.error('❌ URL:', `${API}/appointments`);
+      if (request !== requestRef.current.sequence) return;
       throw error;
     } finally {
-      setLoading(false);
+      if (request === requestRef.current.sequence) setLoading(false);
     }
   }, []);
 

@@ -38,11 +38,16 @@
 .curai-room-doctor-name, .curai-room-doctor-time { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .curai-room-doctor-time, .curai-room-no-doctor { color: var(--curai-color-muted); font-size: var(--curai-type-size-11); }
 .calendar-timeslot { height: var(--curai-calendar-slot-height); border-color: var(--curai-color-border); border-left: 0; background: var(--curai-color-subtle); transition: background-color 150ms ease; }
-.calendar-timeslot-available { background: var(--curai-color-selected); }
-.calendar-timeslot-available:hover { background: var(--curai-color-hover); }
+/* Doctor identity is independent of occupancy/status. Mix with the theme surface
+   rather than reducing opacity of the entire cell (which would fade text/icons). */
+.calendar-timeslot-available { background: var(--curai-color-selected); background: color-mix(in srgb, var(--doctor-color, #3B82F6) 14%, var(--curai-color-surface)); }
+.calendar-timeslot-available:hover { background: var(--curai-color-hover); background: color-mix(in srgb, var(--doctor-color, #3B82F6) 22%, var(--curai-color-surface)); }
 .calendar-timeslot-empty { background: var(--curai-color-subtle); color: var(--curai-color-muted); }
 .calendar-timeslot-dragover { outline: 2px solid var(--curai-color-focus); outline-offset: -2px; background: var(--curai-color-hover); }
 .curai-appointment-card { border: 1px solid var(--curai-color-border); border-radius: var(--curai-radius-4); background: var(--curai-color-surface); color: var(--curai-color-ink); }
+/* Cards retain their status dot/label and a clear border above the tinted grid. */
+.curai-appointment-card { background: color-mix(in srgb, var(--doctor-color, #3B82F6) 24%, var(--curai-color-surface)); }
+.calendar-timeslot-available.calendar-timeslot-dragover { background: color-mix(in srgb, var(--doctor-color, #3B82F6) 22%, var(--curai-color-surface)); }
 .curai-appointment-doctor { display: flex; align-items: center; gap: var(--curai-space-4); }
 .curai-appointment-doctor .curai-doctor-marker { height: var(--curai-space-12); }
 .curai-calendar-fullscreen { background: var(--curai-color-canvas); color: var(--curai-color-ink); font-family: var(--curai-type-family), ui-sans-serif, system-ui, sans-serif; }

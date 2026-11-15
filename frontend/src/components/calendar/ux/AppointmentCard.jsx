@@ -1,3 +1,4 @@
+import { calendarDoctorColor } from '../utils/doctorColor';
 import { APPOINTMENT_STATUSES, appointmentStatusReason } from '../../../utils/appointmentStatus';
 import { AppointmentStatusOptions } from './AppointmentStatusControl';
 import React, { useState, useRef, useEffect } from 'react';
@@ -91,7 +92,7 @@ const AppointmentCard = ({
   }, [showStatusMenu]);
 
   // Получаем цвет календаря врача (fallback на appointment.doctor_color с бэкенда)
-  const doctorColor = doctor?.calendar_color || appointment.doctor_color || '#3B82F6';
+  const doctorColor = calendarDoctorColor(doctor?.calendar_color, doctor?.color, appointment.doctor_color);
   
   // Получаем имена с fallback на данные из appointment (бэкенд возвращает patient_name/doctor_name)
   const patientName = patient?.full_name || appointment.patient_name || 'Загрузка...';
@@ -195,7 +196,6 @@ const AppointmentCard = ({
       style={{
         top: `${top}px`,
         height: `${cardHeight}px`,
-        backgroundColor: 'var(--curai-color-surface)',
         color: 'var(--curai-color-ink)',
         padding: '4px 8px',
         '--doctor-color': doctorColor

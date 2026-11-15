@@ -1,3 +1,4 @@
+import { calendarDoctorColor } from '../utils/doctorColor';
 import React from 'react';
 import { themeClasses } from '../../../hooks/useTheme';
 
@@ -16,7 +17,6 @@ import { themeClasses } from '../../../hooks/useTheme';
  * @param {Function} props.onDrop - Обработчик drop
  * @param {Function} props.onEditAppointment - Обработчик редактирования записи
  */
-// Конвертирует hex-цвет (#RRGGBB) в rgba строку
 const TimeSlot = ({
   time,
   roomId,
@@ -87,7 +87,8 @@ const TimeSlot = ({
     }
   };
 
-  // Цвет фона на основе цвета врача
+  // Use the scheduled doctor colour for every working slot, including occupied ones.
+  const doctorColor = calendarDoctorColor(availableDoctor?.calendar_color, availableDoctor?.color);
 
   const slotClassNames = [
     'calendar-timeslot',
@@ -98,6 +99,7 @@ const TimeSlot = ({
   return (
     <div
       className={`h-16 border-b border-l ${themeClasses.border.light} relative cursor-pointer transition-all duration-200 ${slotClassNames}`}
+      style={availableDoctor ? { '--doctor-color': doctorColor } : undefined}
       onClick={handleSlotClick}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}

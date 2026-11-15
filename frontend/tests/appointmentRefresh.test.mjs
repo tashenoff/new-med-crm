@@ -77,7 +77,7 @@ async function mount(t, { lead = false, fail = false, seedStatus = false, failSt
     : { patient_id: patient.id, patient_name: patient.full_name, source: 'patient' }) };
   const now = new Date(), day = now.getDate() === 15 ? 16 : 15;
   const selectedDate = dateString(new Date(now.getFullYear(), now.getMonth(), day));
-  const f = { saved: [], writes: [], calendarReads: 0, patientReads: 0, statusWrites: [], statusEvents: 0, gate: null, statusGate: null };
+  const f = { saved: [], writes: [], calendarReads: 0, calendarRanges: [], patientReads: 0, statusWrites: [], statusEvents: 0, gate: null, statusGate: null };
   if (seedStatus) f.saved.push({ id: 'seeded', patient_id: patient.id, patient_name: patient.full_name,
     doctor_id: 'doctor-two', doctor_name: doctors[1].full_name, room_id: 'room-2',
     appointment_date: selectedDate, appointment_time: '10:00', end_time: '10:30', status: 'unconfirmed' });
@@ -111,10 +111,13 @@ async function mount(t, { lead = false, fail = false, seedStatus = false, failSt
     if (lead) Object.assign(chat, { patient_id: patient.id, patient_name: patient.full_name });
     return { data: structuredClone(record) };
   };
-  f.calendarGet = async url => {
+  f.calendarGet = async (url, options) => {
     assert.equal(url, 'https://fixture.invalid/api/appointments');
+    assert.ok(options?.params?.date_from && options?.params?.date_to, 'calendar reads specify their visible period');
+    assert.deepEqual(Object.keys(options.params).sort(), ['date_from','date_to'], 'do not filter out other doctors needed by conflicts');
     f.calendarReads++;
-    return { data: structuredClone(f.saved) };
+    f.calendarRanges.push(structuredClone(options.params));
+    return { data: structuredClone(f.saved.filter(row => row.appointment_date >= options.params.date_from && row.appointment_date <= options.params.date_to)) };
   };
   f.calendarPost = async (url, data) => {
     assert.equal(url, 'https://fixture.invalid/api/appointments');
@@ -167,6 +170,8 @@ async function mount(t, { lead = false, fail = false, seedStatus = false, failSt
     }
   });
   await rerender();
+  assert.equal(f.calendarReads, 1, 'exactly one initial calendar fetch before date navigation');
+  assert.deepEqual(f.calendarRanges[0], {date_from:dateString(now),date_to:dateString(now)});
   const button = name => [...document.querySelectorAll('button')].find(e => e.textContent.trim() === name);
   const click = async element => { assert.ok(element); await act(async () => element.click()); };
   const selectDay = async day => {
@@ -175,6 +180,9 @@ async function mount(t, { lead = false, fail = false, seedStatus = false, failSt
   };
   // A non-today selection catches refresh implementations which remount/reset the calendar.
   await selectDay(day);
+  assert.equal(f.calendarReads, 2, 'one additional fetch for the explicitly selected day');
+  assert.deepEqual(f.calendarRanges[1], {date_from:selectedDate,date_to:selectedDate});
+  const readsAfterDateSelection = f.calendarReads;
   const form = { patient_id: patient.id, doctor_id: 'doctor-two', room_id: 'room-2', appointment_date: selectedDate,
     appointment_time: '10:00', end_time: '10:30', status: 'unconfirmed', price: 0, source_id: 'source', reason: 'Fixture visit' };
   const openWhatsAppBooking = async () => {
@@ -195,26 +203,26 @@ async function mount(t, { lead = false, fail = false, seedStatus = false, failSt
     await click([...document.querySelectorAll('.curai-chat-sidebar button')].find(e => e.textContent.includes(patient.full_name)));
     await click(button('Приёмы · 1'));
   };
-  return { f, form, click, button, cards, subtitle, selectDay, openWhatsAppBooking, openWhatsAppVisits,
+  return { f, form, readsAfterDateSelection, click, button, cards, subtitle, selectDay, openWhatsAppBooking, openWhatsAppVisits,
     assertOneCard, today: now.getDate(), listeners, rerender, unmount, dom };
 }
 
 for (const lead of [false, true]) {
   test(`WhatsApp ${lead ? 'lead conversion' : 'patient booking'} refreshes the mounted calendar once after success`, async t => {
     const h = await mount(t, { lead });
-    assert.equal(h.f.calendarReads, 1, 'one initial calendar fetch');
+    assert.equal(h.f.calendarReads, h.readsAfterDateSelection, 'date selection has completed without redundant reads');
     const selectedSubtitle = h.subtitle();
     await h.openWhatsAppBooking();
     let release;
     h.f.gate = new Promise(resolve => { release = resolve; });
     let saving;
     await act(async () => { saving = h.f.modal.onSave(h.form); });
-    assert.equal(h.f.calendarReads, 1, 'no refresh before successful POST');
+    assert.equal(h.f.calendarReads, h.readsAfterDateSelection, 'no refresh before successful POST');
     assert.equal(h.cards().length, 0);
     await act(async () => { release(); await saving; });
     assert.equal(h.f.writes.length, 1);
     assert.equal(h.f.writes[0].path, lead ? '/crm/leads/lead/schedule-appointment' : '/appointments');
-    assert.equal(h.f.calendarReads, 2, 'one shared invalidation causes one calendar fetch');
+    assert.equal(h.f.calendarReads, h.readsAfterDateSelection + 1, 'one shared invalidation causes one calendar fetch');
     assert.equal(h.f.modalOpen, false);
     assert.equal(h.subtitle(), selectedSubtitle, 'selected day survives refresh');
     h.assertOneCard();
@@ -227,7 +235,7 @@ for (const lead of [false, true]) {
     const h = await mount(t, { lead, fail: true });
     await h.openWhatsAppBooking();
     await act(async () => assert.rejects(h.f.modal.onSave(h.form), /Fixture booking rejected/));
-    assert.equal(h.f.calendarReads, 1);
+    assert.equal(h.f.calendarReads, h.readsAfterDateSelection);
     assert.equal(h.f.saved.length, 0);
     assert.equal(h.cards().length, 0);
     assert.equal(h.f.modalOpen, true);
@@ -242,7 +250,7 @@ test('calendar slot booking retains its own refresh, day and doctor without dupl
   assert.equal(h.f.modal.appointmentForm.room_id, 'room-2');
   await act(async () => h.f.modal.onSave(h.form));
   assert.equal(h.f.writes.length, 1);
-  assert.equal(h.f.calendarReads, 2, 'local creation keeps one existing server refresh');
+  assert.equal(h.f.calendarReads, h.readsAfterDateSelection + 1, 'local creation keeps one existing server refresh');
   assert.equal(h.subtitle(), selectedSubtitle);
   h.assertOneCard();
 });
@@ -254,7 +262,7 @@ test('WhatsApp booking for another day does not change the current calendar day 
   const otherDay = new Date(h.form.appointment_date+'T12:00:00');
   otherDay.setDate(h.today);
   await act(async () => h.f.modal.onSave({ ...h.form, appointment_date: dateString(otherDay) }));
-  assert.equal(h.f.calendarReads, 2);
+  assert.equal(h.f.calendarReads, h.readsAfterDateSelection + 1);
   assert.equal(h.subtitle(), selectedSubtitle);
   assert.equal(h.cards().length, 0);
   await h.selectDay(h.today);
@@ -271,7 +279,7 @@ test('WhatsApp status confirmation refreshes both lists once and preserves the c
   await h.click([...document.querySelectorAll('[role="menuitemradio"]')].find(e => e.textContent.trim() === 'Подтверждено'));
   assert.deepEqual(h.f.statusWrites, [{ status: 'confirmed' }]);
   assert.equal(h.f.statusEvents, 1);
-  assert.equal(h.f.calendarReads, 2, 'one initial read plus one successful-status invalidation');
+  assert.equal(h.f.calendarReads, h.readsAfterDateSelection + 1, 'one successful-status invalidation after selected-period load');
   assert.equal(h.f.patientReads, reads + 1, 'the DOM event must not be followed by a redundant local reload');
   assert.match(h.cards()[0].textContent, /Подтверждено/);
   assert.equal(h.cards()[0], card, 'refresh updates the existing card without remounting it');
@@ -286,7 +294,7 @@ test('a rejected WhatsApp status write changes neither list and emits no invalid
   await h.click(h.button('Подтвердить'));
   assert.equal(h.f.statusWrites.length, 1);
   assert.equal(h.f.statusEvents, 0);
-  assert.equal(h.f.calendarReads, 1);
+  assert.equal(h.f.calendarReads, h.readsAfterDateSelection);
   assert.equal(h.f.patientReads, reads);
   assert.equal(h.f.saved[0].status, 'unconfirmed');
   assert.match(h.cards()[0].textContent, /Не подтверждено/);
@@ -302,10 +310,10 @@ test('a double click during status PATCH produces one write, event and calendar 
   const target = h.button('Подтвердить'), reads = h.f.patientReads;
   await act(async () => { target.click(); target.click(); });
   assert.equal(h.f.statusWrites.length, 1);
-  assert.equal(h.f.calendarReads, 1, 'pending writes must not invalidate the calendar');
+  assert.equal(h.f.calendarReads, h.readsAfterDateSelection, 'pending writes must not invalidate the calendar');
   await act(async () => release());
   assert.equal(h.f.statusEvents, 1);
-  assert.equal(h.f.calendarReads, 2);
+  assert.equal(h.f.calendarReads, h.readsAfterDateSelection + 1);
   assert.equal(h.f.patientReads, reads + 1);
   h.assertOneCard();
 });
@@ -320,7 +328,7 @@ test('a status PATCH completing after a chat switch still refreshes the calendar
   await h.click([...document.querySelectorAll('.curai-chat-sidebar button')].find(e => e.textContent.includes('Other Fixture Lead')));
   await act(async () => release());
   assert.equal(h.f.statusWrites.length, 1);
-  assert.equal(h.f.calendarReads, 2);
+  assert.equal(h.f.calendarReads, h.readsAfterDateSelection + 1);
   assert.match(h.cards()[0].textContent, /Подтверждено/);
   assert.match(document.querySelector('.curai-chat-header').textContent, /Other Fixture Lead/);
   assert.equal(document.querySelector('.curai-appointments-dialog'), null);
@@ -333,14 +341,14 @@ test('the provider keeps one stable status subscription across rerenders and rem
   const listener = [...h.listeners][0];
   await h.rerender(); await h.rerender(); await h.rerender();
   assert.deepEqual([...h.listeners], [listener]);
-  assert.equal(h.f.calendarReads, 1);
+  assert.equal(h.f.calendarReads, h.readsAfterDateSelection);
   await act(async () => window.dispatchEvent(new window.Event('crm-appointments-changed')));
-  assert.equal(h.f.calendarReads, 2);
+  assert.equal(h.f.calendarReads, h.readsAfterDateSelection + 1);
   assert.deepEqual([...h.listeners], [listener]);
   await h.unmount();
   assert.equal(h.listeners.size, 0);
   h.dom.window.dispatchEvent(new h.dom.window.Event('crm-appointments-changed'));
-  assert.equal(h.f.calendarReads, 2, 'an unmounted provider cannot trigger stale reloads');
+  assert.equal(h.f.calendarReads, h.readsAfterDateSelection + 1, 'an unmounted provider cannot trigger stale reloads');
 });
 
 for (const lead of [false, true]) {

@@ -1,5 +1,5 @@
 import { canAction, hasPermission } from '../utils/permissions.js';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useAppointments } from '../hooks/useAppointments';
 import { usePatients } from '../hooks/usePatients';
 import { useDoctors } from '../hooks/useDoctors';
@@ -12,15 +12,23 @@ import DoctorCashbackWidget from '../components/loyalty/DoctorCashbackWidget';
 import PatientBonusWidget from '../components/loyalty/PatientBonusWidget';
 
 const CalendarPage = ({ user }) => {
+  const [currentDate, setCurrentDate] = useState(new Date());
+  const [visibleRange, setVisibleRange] = useState(() => {
+    const key = `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, '0')}-${String(currentDate.getDate()).padStart(2, '0')}`;
+    return { date_from: key, date_to: key };
+  });
+  const handleVisibleRangeChange = useCallback(({ date_from, date_to }) => {
+    setVisibleRange(previous => previous.date_from === date_from && previous.date_to === date_to
+      ? previous : { date_from, date_to });
+  }, []);
   // Data hooks
-  const appointmentsHook = useAppointments();
+  const appointmentsHook = useAppointments(visibleRange);
   const patientsHook = usePatients();
   const doctorsHook = useDoctors(user);
   const roomsHook = useRooms();
   const { refreshTriggers } = useGlobalRefresh();
   
-  // Calendar state
-  const [currentDate, setCurrentDate] = useState(new Date());
+
   
   // Modal hook
   const { openModal, closeModal, updateModalProps, getModalProps } = useModal();
@@ -50,8 +58,8 @@ const CalendarPage = ({ user }) => {
 
   // Initial load and bookings outside the calendar share one refresh path.
   useEffect(() => {
-    appointmentsHook.fetchAppointments();
-  }, [refreshTriggers.appointments, appointmentsHook.fetchAppointments]);
+    appointmentsHook.fetchAppointments().catch(() => setErrorMessage('Не удалось загрузить записи календаря'));
+  }, [visibleRange.date_from, visibleRange.date_to, refreshTriggers.appointments, appointmentsHook.fetchAppointments]);
 
   useEffect(() => {
     patientsHook.fetchPatients();
@@ -529,6 +537,7 @@ const CalendarPage = ({ user }) => {
         doctors={doctorsHook.doctors}
         currentDate={currentDate}
         onDateChange={setCurrentDate}
+        onVisibleRangeChange={handleVisibleRangeChange}
         user={user}
         onSlotClick={handleSlotClick}
         onEditAppointment={handleEditAppointment}

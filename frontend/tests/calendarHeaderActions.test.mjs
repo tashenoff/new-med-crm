@@ -62,7 +62,8 @@ test('normal calendar owns one compact set of actions inside its schedule header
   assert.ok(header.querySelector('p'));
   assert.equal(document.querySelectorAll('.calendar-header-controls').length, 1);
   assert.equal(document.querySelectorAll('.calendar-date-nav').length, 1, 'only the panel header remains');
-  assert.equal(document.querySelectorAll('[aria-haspopup="dialog"]').length, 1);
+  assert.equal(document.querySelectorAll('[aria-label="Выбрать дату"]').length, 1);
+  assert.equal(document.querySelectorAll('.calendar-doctor-filter > button').length, 1);
   await act(async () => header.querySelector('[data-guide="add-appointment-btn"]').click());
   assert.equal(calls.create, 1);
   const picker = header.querySelector('[aria-haspopup="dialog"]');
@@ -83,7 +84,8 @@ test('normal calendar owns one compact set of actions inside its schedule header
   await act(async () => header.querySelector('button[title]:last-child').click());
   assert.equal(document.querySelector('.calendar-schedule-header'), null);
   assert.equal(document.querySelector('.calendar-header-controls'), null);
-  assert.equal(document.querySelectorAll('[aria-haspopup="dialog"]').length, 1);
+  assert.equal(document.querySelectorAll('[aria-label="Выбрать дату"]').length, 1);
+  assert.equal(document.querySelectorAll('.calendar-doctor-filter > button').length, 1);
   assert.equal(document.querySelectorAll('[data-guide="add-appointment-btn"]').length, 1);
   await act(async () => document.querySelector('[data-guide="add-appointment-btn"]').click());
   assert.equal(calls.create, 2);
@@ -96,14 +98,20 @@ test('read-only calendar hides create in normal and fullscreen views', async con
   assert.equal(document.querySelector('[data-guide="add-appointment-btn"]'), null);
   await act(async () => document.querySelector('.calendar-header-controls button[title]:last-child').click());
   assert.equal(document.querySelector('[data-guide="add-appointment-btn"]'), null);
-  assert.equal(document.querySelectorAll('[aria-haspopup="dialog"]').length, 1);
+  assert.equal(document.querySelectorAll('[aria-label="Выбрать дату"]').length, 1);
+  assert.equal(document.querySelectorAll('.calendar-doctor-filter > button').length, 1);
 });
 
 test('mobile keeps the room selector and hides fullscreen while retaining header actions', async context => {
   const { document } = await mount(context, { width: 320 });
   const controls = document.querySelector('.calendar-header-controls');
-  assert.equal(controls.querySelectorAll('button').length, 2);
+  assert.ok(controls.querySelector('[aria-label="Предыдущий период"]'));
+  assert.ok(controls.querySelector('[aria-label="Следующий период"]'));
+  assert.equal(controls.querySelector('[aria-label="Полноэкранный режим"]'), null);
   assert.ok(controls.querySelector('[aria-haspopup="dialog"]'));
   assert.ok(controls.querySelector('[data-guide="add-appointment-btn"]'));
+  const roomSelector = document.querySelector('.calendar-mobile-toolbar select');
+  assert.equal(roomSelector.value, '');
+  await act(async () => { roomSelector.value = 'room'; roomSelector.dispatchEvent(new window.Event('change', {bubbles:true})); });
   assert.equal(document.querySelector('.calendar-mobile-toolbar select').value, 'room');
 });
