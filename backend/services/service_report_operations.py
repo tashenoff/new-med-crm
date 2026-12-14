@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import InvalidOperation
 from zoneinfo import ZoneInfo
 
+from bson import ObjectId
 from fastapi import HTTPException
 from models.auth import UserRole
 from permission_policy import has_permission
@@ -19,16 +20,22 @@ LEGACY_METHODS = {"cash": "Наличные", "card": "Карта", "terminal": 
 SUMMARY_ROLES = {UserRole.ADMIN, UserRole.SUPER_ADMIN}
 
 
+def can_view_service_summary(user):
+    return (user.role in SUMMARY_ROLES and has_permission(user, "statistics_view")
+            and has_permission(user, "finance_view"))
+
+
 def report_scope(user):
-    if user.role in SUMMARY_ROLES and has_permission(user, "statistics_view") and has_permission(user, "finance_view"):
+    if user.role == UserRole.SUPER_ADMIN and can_view_service_summary(user):
         return "all"
-    if user.role in (SUMMARY_ROLES | {UserRole.ADMINISTRATOR}) and has_permission(user, "patients_view") and user.id:
+    if (user.id and user.role in (SUMMARY_ROLES | {UserRole.ADMINISTRATOR})
+            and (has_permission(user, "patients_view") or can_view_service_summary(user))):
         return "mine"
     raise HTTPException(403, "Нет доступа к отчёту по оплатам")
 
 
 def check_summary_scope(user):
-    if report_scope(user) != "all":
+    if not can_view_service_summary(user):
         raise HTTPException(403, "Сводка по всей клинике доступна руководителю")
 
 
@@ -133,6 +140,34 @@ def incoming_for_day(rows, methods):
     }
 
 
+async def employee_names(db, clinic, clinic_match, authors):
+    """Clinic cashiers can be selected even with no payments in the chosen period."""
+    roles = [role.value for role in SUMMARY_ROLES | {UserRole.ADMINISTRATOR}]
+    author_ids = sorted(authors)
+    legacy_ids = author_ids + [ObjectId(key) for key in author_ids if ObjectId.is_valid(key)]
+    accounts = await read_limit(db.users.find(
+        {"$and": [clinic_match, {"$or": [
+            {"role": {"$in": roles}, "is_active": {"$ne": False}},
+            {"id": {"$in": author_ids}},
+            {"_id": {"$in": legacy_ids}},
+        ]}]},
+        {"id": 1, "full_name": 1, "login": 1, "role": 1, "is_active": 1}))
+    account_ids = [str(row.get("id") or row["_id"]) for row in accounts]
+    staff = {row["_id"]: row for row in await read_limit(db.staff.find(
+        {"_id": {"$in": account_ids}}, {"clinic_id": 1, "role": 1, "is_active": 1}))} if account_ids else {}
+    names = {}
+    for key, account in zip(account_ids, accounts):
+        member = staff.get(key)
+        if member and member.get("clinic_id", clinic) != clinic:
+            continue
+        # Keep former staff selectable when they actually accepted a payment.
+        if key not in authors and (not account.get("is_active", True) or
+                (member and (not member.get("is_active", True) or member.get("role") != account.get("role")))):
+            continue
+        names[key] = account.get("full_name") or account.get("login")
+    return names
+
+
 async def load_report(db, *, scope, user_id, year, month, method_id, actor_id, page, page_size, day=None):
     if scope != "all" and actor_id is not None and actor_id != user_id:
         raise HTTPException(403, "Доступны только свои платежи")
@@ -197,19 +232,8 @@ async def load_report(db, *, scope, user_id, year, month, method_id, actor_id, p
         catalog_ids_by_name[name.strip().casefold()].append(key)
     display_methods = {method["id"]: method["name"] for method in method_catalog
                        if method.get("is_active") and method.get("id") and method.get("name")}
-    authors = {row["_actor"] for row in rows if row["_actor"]}
-    names = {}
-    if authors:
-        names = {user["id"]: user.get("full_name") or user.get("login") for user in await read_limit(db.users.find(
-            {"id": {"$in": sorted(authors)}}, {"_id": 0, "id": 1, "full_name": 1, "login": 1}))}
-    if day is not None and scope == "all":
-        # A manager can select an active receptionist even on a zero-payment day.
-        staff_rows = await read_limit(db.users.find(
-            {"is_active": True, "role": {"$in": ["administrator", "admin", "super_admin"]}},
-            {"_id": 0, "id": 1, "full_name": 1, "login": 1}))
-        for user in staff_rows:
-            if user.get("id"):
-                names.setdefault(user["id"], user.get("full_name") or user.get("login"))
+    names = await employee_names(db, clinic, clinic_match,
+                                 {row["_actor"] for row in rows if row["_actor"]}) if scope == "all" else {}
     selected = []
     for row in rows:
         owner_id, key, legacy, name = (row.pop(field) for field in

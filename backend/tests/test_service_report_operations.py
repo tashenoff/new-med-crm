@@ -2,6 +2,7 @@
 import os
 from datetime import datetime, timezone
 from uuid import uuid4
+from bson import ObjectId
 
 import pytest
 import pytest_asyncio
@@ -29,10 +30,11 @@ def account(identity, role, rights, active=True):
 
 
 ACCOUNTS = {
-    "boss": account("boss", "admin", ["finance_view", "statistics_view", "patients_view"]),
+    "boss": account("boss", "super_admin", ["finance_view", "statistics_view", "patients_view"]),
     "owner": account("owner", "super_admin", []),
-    "one": account("one", "administrator", MINIMAL),
-    "two": account("two", "administrator", MINIMAL),
+    "one": account("one", "admin", ["finance_view", "statistics_view", "patients_view"]),
+    "two": account("two", "admin", ["finance_view", "statistics_view", "patients_view"]),
+    "reception": account("reception", "administrator", MINIMAL),
     "limited": account("limited", "admin", ["statistics_view", "patients_view"]),
     "marketing": account("marketing", "marketer", ["statistics_view", "finance_view", "patients_view"]),
     "inactive": account("inactive", "administrator", MINIMAL, active=False),
@@ -51,7 +53,16 @@ def seed_sync():
     assert actual["net"]["bindIp"] == "127.0.0.1"
     assert "MedCRM-Operations-20261214" in actual["storage"]["dbPath"]
     db = client["medcrm_operations_fixture_" + uuid4().hex]
-    db.users.insert_many([{"id": user.id, "full_name": user.full_name} for user in ACCOUNTS.values()])
+    db.users.insert_many([
+        {"id": user.id, "full_name": user.full_name, "role": user.role.value, "is_active": user.is_active}
+        for user in ACCOUNTS.values()
+    ] + [
+        {"_id": ObjectId("675000000000000000000001"), "role": "administrator", "login": "legacy-user"},
+        {"id": "blocked-member", "role": "administrator", "is_active": True, "full_name": "Blocked member"},
+    ])
+    db.staff.insert_many([
+        {"_id": "blocked-member", "role": "administrator", "is_active": False},
+    ])
     db.payment_types.insert_many([
         {"id": "cash-id", "name": "Наличные", "is_active": True},
         {"id": "terminal-id", "name": "Новый терминал", "is_active": False},
@@ -138,7 +149,9 @@ async def test_clinic_scope_exact_receipts_no_double_count(http):
     assert r.headers["Cache-Control"] == "private, no-store"
     data = r.json()
     assert (data["scope"], data["count"], data["total"]) == ("all", 9, 8200)
-    assert {person["id"] for person in data["employees"]} == {"one", "two"}
+    assert {person["id"] for person in data["employees"]} == {
+        "boss", "owner", "one", "two", "reception", "limited", "675000000000000000000001",
+    }
     assert {item["service_name"] for item in data["items"] if item["kind"] == "service_receipt"} == {"Консультация"}
     assert "never-return" not in r.text and "Foreign method" not in r.text
     assert sum(item["kind"] == "appointment_deposit" for item in data["items"]) == 1
@@ -147,7 +160,7 @@ async def test_clinic_scope_exact_receipts_no_double_count(http):
 
 
 async def test_mine_is_author_not_plan_creator_and_isolated_by_id(http):
-    for who, expected in [("one", (5, 3850)), ("two", (3, 3800)), ("limited", (0, 0))]:
+    for who, expected in [("one", (5, 3850)), ("two", (3, 3800)), ("reception", (0, 0)), ("limited", (0, 0))]:
         result = await report(http, who)
         assert result.status_code == 200, result.text
         data = result.json()
@@ -180,9 +193,24 @@ async def test_employee_filter_never_extends_access(http, who, status):
     assert (await report(http, who, employee_id="two")).status_code == status
 
 
+async def test_empty_month_and_day_still_have_manager_employee_options(http):
+    empty = await report(http, "boss", year=2025, month=1)
+    assert empty.status_code == 200 and empty.json()["count"] == 0
+    options = {row["id"]: row["name"] for row in empty.json()["employees"]}
+    assert options["one"] == "Fixture one"
+    assert options["reception"] == "Fixture reception"
+    assert options["675000000000000000000001"] == "legacy-user"
+    assert not {"inactive", "patient", "marketing", "blocked-member"} & options.keys()
+    daily = await http.get(OPS, params={"day":"2025-01-15", "employee_id":"reception"},
+                           headers={"Authorization":"Bearer boss"})
+    assert daily.status_code == 200 and daily.json()["count"] == 0
+    assert daily.json()["daily"]["clinic_received_minor"] == 0
+    assert daily.json()["employees"] == empty.json()["employees"]
+
+
 @pytest.mark.parametrize("path", ["", "/filters", "/Fixture%20Service/details"])
 async def test_summary_and_detail_are_not_available_to_clinic_staff(http, path):
-    for who in ("one", "limited", "marketing"):
+    for who in ("reception", "limited", "marketing"):
         result = await http.get("/api/reports/services-report" + path,
                                 headers={"Authorization": "Bearer " + who})
         assert result.status_code == 403, result.text

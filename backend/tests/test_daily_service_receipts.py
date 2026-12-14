@@ -49,6 +49,9 @@ async def test_day_filter_and_clinic_subtotal_never_leak_into_employee_report(ht
     assert data["daily"]["received_minor"] == 335000
     assert "clinic_received_minor" not in data["daily"] and "clinic_count" not in data["daily"]
     assert not data["employees"] and all("employee" not in item for item in data["items"])
+    other_clerk = (await daily(http, who="two")).json()
+    assert other_clerk["scope"] == "mine" and other_clerk["daily"]["received_minor"] == 390000
+    assert "clinic_received_minor" not in other_clerk["daily"] and other_clerk["employees"] == []
     blocked = await daily(http, who="one", employee_id="two")
     assert blocked.status_code == 403
 
