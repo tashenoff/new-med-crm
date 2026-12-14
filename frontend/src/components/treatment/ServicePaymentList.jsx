@@ -1,3 +1,4 @@
+import PaymentMethodOptions from '../common/PaymentMethodOptions';
 import { LoadingSpinner } from '../common/LoadingIndicator';
 import { PlanDisclosure } from './shared/PatientPlanWorkspace';
 import TreatmentPlanDetails from './TreatmentPlanDetails';
@@ -29,32 +30,8 @@ const PaymentModal = ({ show, loading, onClose, paymentTypes, loadingPaymentType
           <button onClick={onClose} className="text-curai-muted hover:text-curai-muted text-2xl leading-none">&times;</button>
         </div><div className="curai-glass-body curai-payment-content">
 
-        <div className="curai-payment-methods space-y-2 max-h-72 overflow-y-auto"><h4>Способ оплаты *</h4>
-          {loadingPaymentTypes ? (
-            <div className="text-center py-8 text-curai-muted">
-              <LoadingSpinner />
-              Загрузка способов оплаты...
-            </div>
-          ) : paymentTypes.length === 0 ? (
-            <div className="text-center py-8 text-curai-muted">
-              <p>Нет доступных способов оплаты</p>
-              <p className="text-xs mt-1">Добавьте их в разделе "Тип оплаты" в справочнике</p>
-            </div>
-          ) : (
-            paymentTypes.map(pt => (
-              <label key={pt.id}
-                className={`flex items-center gap-3 w-full px-3 py-2.5 rounded-md border cursor-pointer transition-all ${selectedPaymentType && selectedPaymentType.id === pt.id ? "border-curai-control bg-curai-selected" : "border-curai-border bg-curai-subtle hover:bg-curai-selected"}`}>
-                <input type="radio" name="paymethod" checked={selectedPaymentType && selectedPaymentType.id === pt.id}
-                  onChange={() => setSelectedPaymentType(pt)} className="accent-blue-600" />
-
-                <div className="flex-1 min-w-0">
-                  <div className="font-medium text-curai-ink text-sm">{pt.name}</div>
-                  {pt.description && <div className="text-xs text-curai-muted">{pt.description}</div>}
-                </div>
-              </label>
-            ))
-          )}
-        </div>
+        <PaymentMethodOptions paymentTypes={paymentTypes} loading={loadingPaymentTypes}
+          value={selectedPaymentType?.id} onChange={setSelectedPaymentType} disabled={loading} />
 
         <div className="curai-payment-calculation mt-4 pt-3 border-t space-y-2">
           <div key="total" className="flex justify-between text-sm text-curai-muted">

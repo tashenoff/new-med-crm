@@ -1,3 +1,4 @@
+import PaymentMethodOptions from '../common/PaymentMethodOptions';
 import { canReceiveTreatmentPayment } from '../../utils/treatmentPaymentAccess';
 import { LoadingSpinner } from '../common/LoadingIndicator';
 import { downloadPatientDocument } from '../../utils/documentDownload';
@@ -237,7 +238,7 @@ const [sources, setSources] = useState([]);
       const token = localStorage.getItem('token');
 
       // Получаем расписание для выбранного кабинета
-      const response = await fetch(`${API}/api/rooms/${roomId}/schedule`, {
+      const response = await fetch(`${API}/api/rooms/${encodeURIComponent(roomId)}/schedule?date=${encodeURIComponent(date)}`, {
         headers: {
           'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json'
@@ -249,12 +250,8 @@ const [sources, setSources] = useState([]);
         const schedules = await response.json();
         if (!isCurrent()) return;
 
-        // Определяем день недели (0 = Понедельник)
-        const dayOfWeek = new Date(date).getDay();
-        const adjustedDayOfWeek = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
-
-        // Фильтруем расписания по дню недели
-        const daySchedules = schedules.filter(s => s.day_of_week === adjustedDayOfWeek && s.is_active);
+        // The API returns just the effective shifts for the selected date.
+        const daySchedules = schedules.filter(s => s.is_active);
 
         if (time) {
           // Если время указано, находим врача для этого времени
@@ -406,7 +403,7 @@ if (timeSchedule) {
 
       if (response.ok) {
         const paymentTypesData = await response.json();
-        setPaymentTypes(paymentTypesData);
+        setPaymentTypes(Array.isArray(paymentTypesData) ? paymentTypesData.filter(item => item.is_active !== false) : []);
       }
     } catch (error) {
       console.error('Error fetching payment types:', error);
@@ -944,6 +941,16 @@ const handleCreateNewPatient = async (e) => {
     let payload;
     try {
       const base = { ...appointmentForm };
+      const hasDeposit = Boolean(base.deposit_type) && Number(base.deposit) > 0;
+      const unchangedOldDeposit = Boolean(editingItem) && !editingItem.payment_type_id &&
+        editingItem.deposit_type === base.deposit_type && Number(editingItem.deposit) === Number(base.deposit) &&
+        (base.deposit_type !== 'percent' || Number(editingItem.price || 0) === Number(base.price || 0));
+      if (hasDeposit && !base.payment_type_id && !unchangedOldDeposit) {
+        setSubmitError('Выберите способ оплаты депозита');
+        return;
+      }
+      if (!hasDeposit || !base.payment_type_id) delete base.payment_type_id;
+      delete base.payment_type_name; // Display-only snapshot; the server resolves the name from the catalog.
       delete base.operation_id;
       // Status changes belong to the calendar. Omit even the opening snapshot
       // on edits so a later status change cannot be overwritten by this form.
@@ -1455,7 +1462,12 @@ const handleCreateNewPatient = async (e) => {
               <h4 className="font-medium text-curai-blue mb-3">Депозит</h4>
               <label className="block text-sm font-medium">Депозит
                 <select value={appointmentForm.deposit_type || ''}
-                  onChange={event => setAppointmentForm({ ...appointmentForm, deposit_type: event.target.value, deposit: '' })}
+                  onChange={event => {
+                    const depositType = event.target.value;
+                    setAppointmentForm({ ...appointmentForm, deposit_type: depositType, deposit: '',
+                      ...(depositType ? {} : { payment_type_id: '', payment_type_name: '' }) });
+                    setSubmitError('');
+                  }}
                   className={selectClasses} disabled={submitting} {...documentPermissionProps(user, 'calendar_view', 'calendar_edit')}>
                   <option value="">Без депозита</option>
                   <option value="fixed">Фиксированная сумма</option>
@@ -1473,6 +1485,21 @@ const handleCreateNewPatient = async (e) => {
                     onChange={event => setAppointmentForm({ ...appointmentForm, deposit: event.target.value })}
                     className={inputClasses} disabled={submitting} {...documentPermissionProps(user, 'calendar_view', 'calendar_edit')} />
                 </label>
+              )}
+              {appointmentForm.deposit_type && Number(appointmentForm.deposit) > 0 && (
+                <div className="mt-3">
+                  {appointmentForm.payment_type_name && appointmentForm.payment_type_id &&
+                    !paymentTypes.some(item => item.id === appointmentForm.payment_type_id) && (
+                      <p className="text-sm text-curai-muted">Сохранённый способ: {appointmentForm.payment_type_name}</p>
+                  )}
+                  <PaymentMethodOptions title="Способ оплаты депозита *" paymentTypes={paymentTypes}
+                    loading={loadingPaymentTypes} value={appointmentForm.payment_type_id}
+                    disabled={submitting || Boolean(documentPermissionProps(user, 'calendar_view', 'calendar_edit').disabled)}
+                    onChange={option => {
+                      setSubmitError('');
+                      setAppointmentForm({ ...appointmentForm, payment_type_id: option.id, payment_type_name: option.name });
+                    }} />
+                </div>
               )}
             </div>
           </div>

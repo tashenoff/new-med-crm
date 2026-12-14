@@ -39,6 +39,8 @@ const PatientModal = ({
   const [treatmentPlans, setTreatmentPlans] = useState([]);
   const [treatmentPatientId, setTreatmentPatientId] = useState(null);
   const [consultationSheets, setConsultationSheets] = useState([]);
+  const [archivingSheet, setArchivingSheet] = useState(null);
+  const [archiveError, setArchiveError] = useState('');
   const [showConsultationForm, setShowConsultationForm] = useState(false);
   const [editingConsultation, setEditingConsultation] = useState(null);
   const [uploading, setUploading] = useState(false);
@@ -50,6 +52,7 @@ const PatientModal = ({
   const treatmentPatientRef = React.useRef(currentPatientId);
   treatmentPatientRef.current = currentPatientId;
   const currentTreatmentPlans = treatmentPatientId === currentPatientId ? treatmentPlans : [];
+  const currentConsultationSheets = consultationSheets.filter(sheet => sheet.patient_id === currentPatientId);
 
     // При создании нового пациента (нет editingItem) всегда начинаем с вкладки "Информация",
     // иначе застрявшая с прошлого открытия вкладка (напр. "Оплата") даёт пустое окно
@@ -108,7 +111,7 @@ const PatientModal = ({
   });
 
   // Глобальное обновление для синхронизации со страницей пациентов
-  const { refreshTreatmentPlans } = useGlobalRefresh();
+  const { refreshTreatmentPlans, refreshCrmLeads, refreshCrmClients } = useGlobalRefresh();
 
   // Функция проверки — есть ли пациент с таким номером в базе (как в CRM)
   const checkPatientByPhone = useCallback(async (phone) => {
@@ -260,11 +263,12 @@ const PatientModal = ({
   };
 
   const fetchConsultationSheets = async () => {
-    if (!editingItem) return;
+    const requestedPatient = currentPatientId;
+    if (!requestedPatient) return;
 
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(`${API}/api/patients/${editingItem.id}/consultation-sheets`, {
+      const response = await fetch(`${API}/api/patients/${encodeURIComponent(requestedPatient)}/consultation-sheets`, {
         headers: {
           'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json'
@@ -273,7 +277,7 @@ const PatientModal = ({
 
       if (response.ok) {
         const sheets = await response.json();
-        setConsultationSheets(sheets);
+        if (treatmentPatientRef.current === requestedPatient) setConsultationSheets(sheets);
       }
     } catch (error) {
       console.error('Error fetching consultation sheets:', error);
@@ -343,6 +347,34 @@ const PatientModal = ({
     fetchConsultationSheets();
     fetchTreatmentPlans();
     refreshTreatmentPlans();
+  };
+
+  const handleArchiveConsultation = async (sheet) => {
+    if (archivingSheet || sheet.archived_at || sheet.patient_id !== currentPatientId ||
+        !canAction(user, 'patients_view', 'patients_edit')) return;
+    if (!window.confirm('Перенести консультационный лист в архив? Связанный расчёт не будет считаться долгом. Лист останется в истории.')) return;
+    setArchiveError('');
+    setArchivingSheet(sheet.id);
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch(`${API}/api/consultation-sheets/${encodeURIComponent(sheet.id)}/archive`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}` },
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => null);
+        throw new Error(typeof result?.detail === 'string' ? result.detail : 'Не удалось архивировать консультационный лист.');
+      }
+      setExpandedConsultations(previous => ({ ...previous, [sheet.id]: false }));
+      refreshTreatmentPlans();
+      refreshCrmLeads();
+      refreshCrmClients();
+      await Promise.all([fetchConsultationSheets(), fetchTreatmentPlans()]);
+    } catch (error) {
+      setArchiveError(error.message);
+    } finally {
+      setArchivingSheet(null);
+    }
   };
 
   const handleDeleteConsultation = async (sheetId) => {
@@ -1539,15 +1571,16 @@ onUpdate={(updatedPlan) => {
                   </button>
                 </div>
 
+                {archiveError && <p role="alert" className="text-sm text-curai-negative">{archiveError}</p>}
                 {/* Consultation Sheets List */}
-                {consultationSheets.length === 0 ? (
+                {currentConsultationSheets.length === 0 ? (
                   <p className="text-curai-muted text-center py-8">
                     Консультационные листы не найдены
                   </p>
                 ) : (
                   <div className="space-y-3">
-                    {consultationSheets.map((sheet) => {
-                      const isExpanded = expandedConsultations[sheet.id] !== false; // по умолчанию развёрнуто
+                    {currentConsultationSheets.map((sheet) => {
+                      const isExpanded = expandedConsultations[sheet.id] ?? !sheet.archived_at;
                       return (
                         <div key={sheet.id} className="curai-consultation-card bg-curai-surface rounded-md shadow-none border border-curai-border overflow-hidden">
                           {/* Заголовок карточки - всегда видимый */}
@@ -1569,16 +1602,25 @@ onUpdate={(updatedPlan) => {
                                     <FaUserMd className="mr-1 text-curai-muted" />
                                     {sheet.doctor_name}
                                   </span>
+                                  {sheet.archived_at && <span className="rounded bg-curai-selected px-2 py-0.5 font-medium text-curai-ink">В архиве</span>}
                                 </div>
                               </div>
                             </button>
-                            <div className="flex items-center space-x-2 flex-shrink-0 ml-2">
+                            <div className="flex flex-wrap items-center justify-end gap-2 ml-2">
                               <button type="button"
                                 onClick={(e) => { e.stopPropagation(); handlePrintConsultation(sheet); }}
                                 className="px-2 py-1 text-curai-ink border border-curai-control rounded hover:bg-curai-subtle text-xs whitespace-nowrap"
                                 title="Печать консультационного листа"
                                {...documentPermissionProps(user, "patients_view", "patients_export")}>
                                 Печать
+                              </button>
+                              {!sheet.archived_at && <>
+                              <button type="button"
+                                onClick={() => handleArchiveConsultation(sheet)}
+                                className="px-2 py-1 text-curai-ink border border-curai-control rounded hover:bg-curai-subtle text-xs whitespace-nowrap"
+                                {...documentPermissionProps(user, "patients_view", "patients_edit")}
+                                disabled={!!archivingSheet || !canAction(user, 'patients_view', 'patients_edit')}>
+                                {archivingSheet === sheet.id ? 'Архивируем…' : 'В архив'}
                               </button>
                               <button type="button"
                                 onClick={(e) => {
@@ -1596,6 +1638,7 @@ onUpdate={(updatedPlan) => {
                                {...documentPermissionProps(user, "patients_view", "patients_delete")}>
                                 Удалить
                               </button>
+                              </>}
                               {isExpanded ? <FaChevronDown className="text-curai-muted" /> : <FaChevronDown className="text-curai-muted rotate-180" />}
                             </div>
                           </div>

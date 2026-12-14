@@ -362,8 +362,8 @@ test('shared AppointmentModal resolves the scheduled doctor and ignores old room
  const schedules=id=>Array.from({length:7},(_,day_of_week)=>({doctor_id:id,day_of_week,is_active:true,start_time:'08:00',end_time:'18:00'}));
  const ui=await mount(t,AppointmentModal,{show:true,appointmentForm:{...booking,doctor_id:'',patient_id:'patient'},patients:[{id:'patient',full_name:'Fixture Patient'}],doctors,onSave:async()=>{}},{fetch:async url=>{
   if(url.endsWith('/rooms'))return{ok:true,json:async()=>[{id:'a',name:'Room A'},{id:'b',name:'Room B'}]};
-  if(url.endsWith('/rooms/a/schedule'))return old;
-  if(url.endsWith('/rooms/b/schedule'))return{ok:true,json:async()=>schedules('doctor-b')};
+  if(url.endsWith('/rooms/a/schedule?date='+booking.appointment_date))return old;
+  if(url.endsWith('/rooms/b/schedule?date='+booking.appointment_date))return{ok:true,json:async()=>schedules('doctor-b')};
   if(url.includes('/doctors/available/'))return{ok:true,json:async()=>doctors};
  }});
  const room=[...ui.body.querySelectorAll('select')].find(s=>[...s.options].some(o=>o.value==='a'));await ui.change(room,'a');await ui.change(room,'b');

@@ -1,3 +1,4 @@
+import { schedulesForDate } from './monthlySchedules.js';
 /**
  * Утилиты для работы со временем в календаре
  */
@@ -111,25 +112,6 @@ export const canAppointmentFitInSchedule = (room, date, startTime, endTime) => {
     return true; // Если нет end_time, считаем что помещается
   }
   
-  if (!room || !room.schedule || room.schedule.length === 0) {
-    return false;
-  }
-  
-  const dayOfWeek = new Date(date).getDay();
-  const adjustedDayOfWeek = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
-  
-  // Находим расписание врача для этого дня
-  const schedule = room.schedule.find(s => 
-    s.day_of_week === adjustedDayOfWeek &&
-    s.start_time <= startTime &&
-    s.is_active
-  );
-  
-  if (!schedule) {
-    return false;
-  }
-  
-  // Проверяем, что запись полностью помещается в рабочее время врача
-  return startTime >= schedule.start_time && endTime <= schedule.end_time;
+  return schedulesForDate(room, date).some(shift => startTime >= shift.start_time && endTime <= shift.end_time);
 };
 

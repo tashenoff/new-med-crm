@@ -6,6 +6,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import PanelHeader from '../common/PanelHeader';
 import PagePanel from '../common/PagePanel';
 import Modal from '../modals/Modal';
+import MonthlyDoctorSchedule from './MonthlyDoctorSchedule';
 import { inputClasses, selectClasses, buttonPrimaryClasses, buttonSecondaryClasses, tableClasses, tableHeaderClasses, tableRowClasses } from '../modals/modalUtils';
 
 const DoctorSchedule = ({ doctors, user, canEdit, rooms = [] }) => {
@@ -33,6 +34,7 @@ const DoctorSchedule = ({ doctors, user, canEdit, rooms = [] }) => {
   const [showFixedModal, setShowFixedModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showWeekModal, setShowWeekModal] = useState(false);
+  const [showMonthModal, setShowMonthModal] = useState(false);
   const [editingSchedule, setEditingSchedule] = useState(null);
   const [editSelectedDays, setEditSelectedDays] = useState([]);
   const [editDayTimes, setEditDayTimes] = useState({});
@@ -916,6 +918,11 @@ const DoctorSchedule = ({ doctors, user, canEdit, rooms = [] }) => {
                 >
                   📅 На неделю
                 </button>
+                <button type="button" onClick={() => { setSuccess(''); setShowMonthModal(true); }}
+                  className="px-4 py-2 rounded-md border border-curai-control text-sm font-medium hover:border-curai-blue"
+                  {...permissionProps(user, "calendar_view", "calendar_edit")}>
+                  На месяц
+                </button>
               </div>
             )}
         />
@@ -1398,6 +1405,14 @@ const DoctorSchedule = ({ doctors, user, canEdit, rooms = [] }) => {
           </div>
         </div>
       </Modal>
+
+      {canEdit && showMonthModal && <MonthlyDoctorSchedule api={API} doctors={doctors} rooms={allRooms.length ? allRooms : rooms}
+        onClose={() => setShowMonthModal(false)}
+        onSaved={message => {
+          setShowMonthModal(false);
+          setSuccess(message);
+          window.dispatchEvent(new Event('crm-room-schedules-changed'));
+        }} />}
 
       {/* Модальное окно для создания недельного расписания */}
       <Modal show={showWeekModal} onClose={() => { setShowWeekModal(false); resetWeekForm(); }} title="Расписание на неделю" size="max-w-2xl">

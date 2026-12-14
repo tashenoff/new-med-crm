@@ -743,7 +743,8 @@ const EnhancedLeadsView = ({ user }) => {
                 notes: appointmentData.notes || `Запись из CRM. Заявка: ${lead.first_name} ${lead.last_name}`,
                 price: appointmentData.price || 0,
                 deposit: appointmentData.deposit || null,
-                deposit_type: appointmentData.deposit_type || null
+                deposit_type: appointmentData.deposit_type || null,
+                ...(appointmentData.payment_type_id ? { payment_type_id: appointmentData.payment_type_id } : {})
               })
             }
           );

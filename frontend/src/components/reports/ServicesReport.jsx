@@ -3,7 +3,10 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { API_BASE_URL } from '../../api/config';
 import ServiceDetailModal from '../modals/ServiceDetailModal';
 
-const ServicesReport = ({ user }) => {
+import ServicePaymentOperations from './ServicePaymentOperations';
+import { serviceReportScope } from '../../utils/permissions';
+
+const ServicesSummary = () => {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -183,12 +186,7 @@ const ServicesReport = ({ user }) => {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <h1 className="text-2xl font-semibold text-curai-ink ">
-          📊 Отчет по оказанным услугам
-        </h1>
-
         {/* Filters */}
         <div className="flex items-center gap-3">
           {/* Year */}
@@ -493,4 +491,30 @@ const ServicesReport = ({ user }) => {
   );
 };
 
-export default ServicesReport;
+function ServicesReportContent({ scope }) {
+  const [showSummary, setShowSummary] = useState(false);
+  if (!scope) return <p role="alert">Нет доступа к отчёту по оплатам.</p>;
+  return (
+    <section className="space-y-4">
+      <h1 className="text-2xl font-semibold text-curai-ink">Отчёт по оказанным услугам</h1>
+      {scope === 'all' && (
+        <div className="flex flex-wrap gap-2" aria-label="Вид отчёта">
+          {[false, true].map(summary => (
+            <button key={String(summary)} type="button" aria-pressed={showSummary === summary}
+              className={'rounded-md border border-curai-control px-4 py-2 text-sm ' +
+                (showSummary === summary ? 'bg-curai-selected text-curai-blue' : 'bg-curai-surface')}
+              onClick={() => setShowSummary(summary)}>
+              {summary ? 'Сводка по услугам' : 'Операции'}
+            </button>
+          ))}
+        </div>
+      )}
+      {scope === 'all' && showSummary ? <ServicesSummary /> : <ServicePaymentOperations scope={scope} />}
+    </section>
+  );
+}
+
+export default function ServicesReport({ user }) {
+  const scope = serviceReportScope(user);
+  return <ServicesReportContent key={user?.id + ':' + scope} scope={scope} />;
+}

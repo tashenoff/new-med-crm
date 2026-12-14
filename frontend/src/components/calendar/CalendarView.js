@@ -1,3 +1,4 @@
+import { schedulesForDate } from './utils/monthlySchedules.js';
 import React, { useEffect, useMemo, useState } from 'react';
 import TimeGrid from './ux/TimeGrid';
 import { DragDropManager } from './functions/DragDropManager';
@@ -100,17 +101,7 @@ const CalendarView = ({
 
   // Получение доступного врача для слота
   const getAvailableDoctorForSlot = (room, date, time) => {
-    if (!room || !room.schedule || room.schedule.length === 0) {
-      return null;
-    }
-
-    const dayOfWeek = new Date(date).getDay();
-    const adjustedDayOfWeek = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
-
-    // Находим активное расписание для этого дня и времени
-    const activeSchedule = room.schedule.find(schedule => 
-      schedule.day_of_week === adjustedDayOfWeek &&
-      schedule.is_active &&
+    const activeSchedule = schedulesForDate(room, date).find(schedule =>
       time >= schedule.start_time &&
       time < schedule.end_time
     );

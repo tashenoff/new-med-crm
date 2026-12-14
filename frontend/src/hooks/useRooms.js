@@ -9,19 +9,23 @@ export const useRooms = () => {
   const [loading, setLoading] = useState(false);
 
   // Получить все кабинеты с расписанием
-  const fetchRooms = useCallback(async () => {
+  const fetchRooms = useCallback(async (range, signal) => {
     setLoading(true);
     try {
       console.log('🔄 useRooms: fetchRooms - загружаем кабинеты с расписанием');
-      const response = await axios.get(`${API}/rooms-with-schedule`);
+      const params = range?.date_from && range?.date_to
+        ? { date_from: range.date_from, date_to: range.date_to } : undefined;
+      const response = await axios.get(`${API}/rooms-with-schedule`, { params, signal });
+      if (signal?.aborted) return;
       console.log('🔄 useRooms: fetchRooms - получили', response.data.length, 'кабинетов с расписанием');
       console.log('🔄 useRooms: первый кабинет с расписанием:', response.data[0]);
       setRooms(response.data);
     } catch (error) {
+      if (signal?.aborted) return;
       console.error('Ошибка при загрузке кабинетов:', error);
       throw error;
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, []);
 

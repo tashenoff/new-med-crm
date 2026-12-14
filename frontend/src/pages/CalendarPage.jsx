@@ -52,8 +52,7 @@ const CalendarPage = ({ user }) => {
   useEffect(() => {
     patientsHook.fetchPatients();
     doctorsHook.fetchDoctors();
-    roomsHook.fetchRooms();
-  }, [patientsHook.fetchPatients, doctorsHook.fetchDoctors, roomsHook.fetchRooms]);
+  }, [patientsHook.fetchPatients, doctorsHook.fetchDoctors]);
 
 
   // Initial load and bookings outside the calendar share one refresh path.
@@ -71,8 +70,19 @@ const CalendarPage = ({ user }) => {
 
 
   useEffect(() => {
-    roomsHook.fetchRooms();
-  }, [refreshTriggers.rooms, roomsHook.fetchRooms]);
+    let request;
+    const refresh = () => {
+      request?.abort();
+      request = new AbortController();
+      roomsHook.fetchRooms(visibleRange, request.signal).catch(() => setErrorMessage('Не удалось загрузить расписание кабинетов'));
+    };
+    refresh();
+    window.addEventListener('crm-room-schedules-changed', refresh);
+    return () => {
+      request?.abort();
+      window.removeEventListener('crm-room-schedules-changed', refresh);
+    };
+  }, [visibleRange, refreshTriggers.rooms, roomsHook.fetchRooms]);
 
   // Автоматическое скрытие ошибок через 5 секунд
   useEffect(() => {
@@ -207,6 +217,8 @@ const CalendarPage = ({ user }) => {
       price: appointment.price || '',
       deposit_type: appointment.deposit_type || '',
       deposit: appointment.deposit ?? 0,
+      payment_type_id: appointment.payment_type_id || '',
+      payment_type_name: appointment.payment_type_name || '',
       source: appointment.source || '',
       source_id: appointment.source_id || '',
       channel_id: appointment.channel_id || null,

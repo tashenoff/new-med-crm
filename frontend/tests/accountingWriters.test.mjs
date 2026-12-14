@@ -340,9 +340,15 @@ for (const writer of ['useAppointments', 'appointmentsApi', 'useApi']) {
 const modalForm = { patient_id: 'patient', doctor_id: 'doctor', appointment_date: '2026-10-08', appointment_time: '10:00', end_time: '10:30', price: 10000 };
 async function depositModal(context, depositFields) {
   const saved = [];
-  const ui = await mount(context, AppointmentModal, { show: true, editingItem: { id: 'modal-appointment' },
-    appointmentForm: { ...modalForm, ...depositFields }, patients: [{ id: 'patient', full_name: 'Пациент' }],
-    doctors: [], appointments: [], onSave: payload => saved.push(payload) });
+  const existing = { ...modalForm, ...depositFields, id: 'modal-appointment' };
+  const ui = await mount(context, AppointmentModal, { show: true, editingItem: existing,
+    appointmentForm: existing, patients: [{ id: 'patient', full_name: 'Пациент' }],
+    doctors: [], appointments: [], user: { role: 'super_admin' }, onSave: payload => saved.push(payload) },
+    url => url.endsWith('/api/payment-types') ? [
+      { id: 'cash', name: 'Наличные', is_active: true },
+      { id: 'terminal', name: 'Терминал', is_active: true },
+      { id: 'archived', name: 'Архивный', is_active: false },
+    ] : []);
   ui.container = document.body;
   return { ...ui, saved, submit: async () => act(async () => ui.container.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }))) };
 }
@@ -367,8 +373,19 @@ test('AppointmentModal renders no-deposit and established fixed deposit controls
   const amount = ui.container.querySelector('input[type="number"][step="0.01"][placeholder="0"]');
   await ui.change(amount, '1250.50');
   await ui.submit();
+  assert.equal(ui.saved.length, 1, 'positive new deposit cannot save with no payment method');
+  assert.match(ui.container.textContent, /Выберите способ оплаты депозита/);
+  assert.equal(ui.container.querySelector('input[value="archived"]'), null);
+  await ui.click(ui.container.querySelector('input[type="radio"][value="terminal"]'));
+  await ui.submit();
   assert.equal(ui.saved.length, 2);
   assertDepositPayload(ui.saved[1], '1250.50', 'fixed');
+  assert.equal(ui.saved[1].payment_type_id, 'terminal');
+  assert.equal(ui.saved[1].payment_type_name, undefined, 'display name comes only from server');
+  await ui.change(type, '');
+  assert.equal(ui.container.querySelector('[aria-label="Способ оплаты депозита *"]'), null);
+  await ui.submit();
+  assert.equal(ui.saved[2].payment_type_id, undefined, 'do not carry the old selection when removing a deposit');
 });
 
 for (const [deposit_type, deposit] of [['fixed', '500.50'], ['percent', '25']]) {

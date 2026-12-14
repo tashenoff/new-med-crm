@@ -1,11 +1,15 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useMemo, useRef } from 'react';
 import { useCrmApi } from './useCrmApi';
 
 /**
  * Хук для автоматической синхронизации планов лечения между HMS и CRM
  */
-export const useTreatmentPlanSync = () => {
-  const [treatmentPlansData, setTreatmentPlansData] = useState({});
+export const useTreatmentPlanSync = (refreshRevision = 0) => {
+  const revision = useRef(refreshRevision);
+  revision.current = refreshRevision;
+  const [cache, setTreatmentPlansData] = useState({});
+  const treatmentPlansData = useMemo(() => Object.fromEntries(Object.entries(cache)
+    .filter(([, data]) => data._revision === refreshRevision)), [cache, refreshRevision]);
   const [syncingClients, setSyncingClients] = useState(new Set());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -20,17 +24,20 @@ export const useTreatmentPlanSync = () => {
     }
 
     // Если клиент уже синхронизируется, ожидаем завершения
-    if (syncingClients.has(clientId)) {
+    const requestRevision = refreshRevision;
+    const requestKey = requestRevision + ':' + clientId;
+    if (syncingClients.has(requestKey)) {
       return null;
     }
 
     try {
-      setSyncingClients(prev => new Set([...prev, clientId]));
+      setSyncingClients(prev => new Set([...prev, requestKey]));
       
       // Запрашиваем выручку клиента из HMS (это включает планы лечения)
       const revenueData = await crmApi.integration.getClientRevenueFromHMS(clientId);
       
       const planData = {
+        _revision: requestRevision,
         totalAmount: revenueData.total_amount || 0,
         paidAmount: revenueData.paid_amount || 0,
         depositAmount: revenueData.deposit_amount || 0,  // Общая сумма депозитов
@@ -44,16 +51,14 @@ export const useTreatmentPlanSync = () => {
       };
 
       // Сохраняем в кеш
-      setTreatmentPlansData(prev => ({
-        ...prev,
-        [clientId]: planData
-      }));
+      if (revision.current === requestRevision) setTreatmentPlansData(prev => ({ ...prev, [clientId]: planData }));
 
       return planData;
     } catch (error) {
       console.error(`Error fetching treatment plans for client ${clientId}:`, error);
       // Если клиент не найден в HMS, записываем пустые данные
       const emptyData = {
+        _revision: requestRevision,
         totalAmount: 0,
         paidAmount: 0,
         pendingAmount: 0,
@@ -62,20 +67,17 @@ export const useTreatmentPlanSync = () => {
         lastUpdate: new Date().toISOString()
       };
       
-      setTreatmentPlansData(prev => ({
-        ...prev,
-        [clientId]: emptyData
-      }));
+      if (revision.current === requestRevision) setTreatmentPlansData(prev => ({ ...prev, [clientId]: emptyData }));
       
       return emptyData;
     } finally {
       setSyncingClients(prev => {
         const newSet = new Set(prev);
-        newSet.delete(clientId);
+        newSet.delete(requestKey);
         return newSet;
       });
     }
-  }, [crmApi.integration, treatmentPlansData, syncingClients]);
+  }, [crmApi.integration, treatmentPlansData, syncingClients, refreshRevision]);
 
   // Массовая синхронизация планов лечения для списка клиентов
   const syncMultipleClients = useCallback(async (clients) => {
@@ -199,6 +201,6 @@ export const useTreatmentPlanSync = () => {
     
     // Статус
     syncingClients,
-    isClientSyncing: (clientId) => syncingClients.has(clientId)
+    isClientSyncing: (clientId) => syncingClients.has(refreshRevision + ':' + clientId)
   };
 };

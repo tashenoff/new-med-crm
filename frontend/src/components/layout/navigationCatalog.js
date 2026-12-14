@@ -69,8 +69,8 @@ export const getNavigationMenu = (user, activeSection) => {
       baseItems.push({ key: 'broadcast', label: 'Рассылка', type: 'tab' });
     }
 
-    // Отчеты доступны если есть право statistics_view
-    if (hasPermission('statistics_view')) {
+    // Отчёт по услугам имеет собственную область доступа.
+    if (canOpenPath(user, '/services-report')) {
       baseItems.push({
         key: 'hms-reports',
         label: 'Отчеты',

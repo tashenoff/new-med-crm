@@ -464,6 +464,7 @@ const WhatsAppInbox = ({ isOpen, onClose, user, openRequest = null, suspended = 
               price: appointmentData.price || 0,
               deposit: appointmentData.deposit || null,
               deposit_type: appointmentData.deposit_type || null,
+                ...(appointmentData.payment_type_id ? { payment_type_id: appointmentData.payment_type_id } : {}),
             });
             refreshAppointments();
             closeModal('appointment');

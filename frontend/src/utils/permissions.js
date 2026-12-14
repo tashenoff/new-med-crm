@@ -62,7 +62,7 @@ export function requiredForPath(path) {
     '': 'calendar_view', calendar: 'calendar_view', patients: 'patients_view',
     doctors: 'doctors_view', 'doctor-schedule': 'calendar_view', broadcast: 'broadcast_view',
     statistics: 'statistics_view', 'treatment-statistics': 'statistics_view',
-    'doctor-statistics': 'statistics_view', 'services-report': 'statistics_view',
+    'doctor-statistics': 'statistics_view',
     'lab-price-statistics': 'directory_view', 'service-prices': 'directory_view',
     laboratories: 'directory_view', specialties: 'directory_view',
     'payment-types': 'directory_view', 'room-management': 'directory_view',
@@ -71,7 +71,15 @@ export function requiredForPath(path) {
   };
   return map[key] ? [map[key]] : null;
 }
+export const serviceReportScope = user => {
+  if (['admin', 'super_admin'].includes(user?.role) &&
+      hasPermission(user, 'statistics_view') && hasPermission(user, 'finance_view')) return 'all';
+  if (['administrator', 'admin', 'super_admin'].includes(user?.role) &&
+      hasPermission(user, 'patients_view')) return 'mine';
+  return null;
+};
 export const canOpenPath = (user, path) => {
+  if (path.replace(/^\//, '').split('/')[0] === 'services-report') return serviceReportScope(user) !== null;
   const required = requiredForPath(path);
   return required !== null && required.every(clause => clause.split('|').some(key => hasPermission(user, key)));
 };

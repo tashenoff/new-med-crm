@@ -56,7 +56,7 @@ const ClientsView = ({ user }) => {
     treatmentPlansData,
     syncMultipleClients,
     isClientSyncing
-  } = useTreatmentPlanSync();
+  } = useTreatmentPlanSync(refreshTriggers.treatmentPlans);
 
   // Хук для получения последних приемов
   const {

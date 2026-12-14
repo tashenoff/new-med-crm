@@ -1,3 +1,4 @@
+import { schedulesForDate } from '../utils/monthlySchedules.js';
 import React from 'react';
 import RoomHeader from './RoomHeader';
 import TimeSlot from './TimeSlot';
@@ -54,14 +55,8 @@ const TimeGrid = ({
   // Получаем список врачей для текущего дня из расписания кабинета
   // Каждый врач отображается с временем работы (Василий 9:00-15:00, Николай 15:00-19:00)
   const getDoctorsForRoom = () => {
-    if (!room?.schedule || !doctors || !currentDate) return [];
-    const dayOfWeek = currentDate.getDay();
-    const adjustedDayOfWeek = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
-    
-    // Находим ВСЕ активные расписания на сегодня (а не только первое)
-    const daySchedules = room.schedule.filter(s => 
-      s.day_of_week === adjustedDayOfWeek && s.is_active !== false
-    );
+    if (!room || !doctors || !currentDate) return [];
+    const daySchedules = schedulesForDate(room, currentDate);
     if (daySchedules.length === 0) return [];
     
     // Для каждой записи расписания находим врача и формируем строку с временем
