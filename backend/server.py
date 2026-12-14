@@ -181,12 +181,14 @@ from routers.auth import get_current_active_user, require_role
 
 @app.get("/api/rooms-with-schedule", response_model=List[RoomWithSchedule], tags=["Rooms"])
 async def get_rooms_with_schedule_compat(
+    date_from: str | None = None,
+    date_to: str | None = None,
     current_user: UserInDB = Depends(get_current_active_user)
 ):
     """Get all rooms with schedules - compatibility endpoint"""
     from services.room_service import RoomService
     service = RoomService(db)
-    return await service.get_rooms_with_schedule()
+    return await service.get_rooms_with_schedule(date_from, date_to)
 
 @app.delete("/api/room-schedules/{schedule_id}", tags=["Rooms"])
 async def delete_room_schedule_compat(

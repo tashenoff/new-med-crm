@@ -61,6 +61,7 @@ class ConsultationSheet(BaseModel):
     doctor_id: str
     doctor_name: str
     consultation_date: datetime = Field(default_factory=datetime.utcnow)
+    archived_at: Optional[datetime] = None
     complaints: Optional[str] = None  # Жалобы
     anamnesis: Optional[str] = None  # Анамнез
     anamnesis_morbi: Optional[str] = None  # Анамнез заболевания

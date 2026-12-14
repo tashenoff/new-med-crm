@@ -181,9 +181,9 @@ class ServicePriceService:
             day_of_week = None
         sch = None
         if day_of_week is not None:
-            sch = await self.db.doctor_schedules.find_one({
-                "doctor_id": doctor_id, "day_of_week": day_of_week, "is_active": True
-            })
+            from services.monthly_schedule import effective_doctor_schedule
+            rows = await effective_doctor_schedule(self.db, doctor_id, date_str)
+            sch = rows[0] if rows else None
         booked = await self.db.appointments.distinct("appointment_time", {
             "doctor_id": doctor_id,
             "appointment_date": date_str,

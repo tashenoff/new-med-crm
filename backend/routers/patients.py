@@ -1,4 +1,5 @@
 from fastapi import APIRouter, HTTPException, Depends, status
+from services.consultation_archive import ACTIVE_CONSULTATION_PLAN
 from pydantic import BaseModel, Field
 from typing import List, Optional, Literal
 from datetime import datetime
@@ -243,7 +244,7 @@ async def get_patients(
             patient_id = patient_data.get('id') or str(patient_data.get('_id'))
             if not patient_id:
                 continue
-            plans = await db.treatment_plans.find({"patient_id": patient_id}).to_list(500)
+            plans = await db.treatment_plans.find({"patient_id": patient_id, **ACTIVE_CONSULTATION_PLAN}).to_list(500)
             has_closed = False
             has_open = False
             for plan in plans:

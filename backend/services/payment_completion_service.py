@@ -1,5 +1,6 @@
 """Prospective full-payment completion and one-plan atomic settlement. No backfill."""
 from copy import deepcopy
+from services.consultation_archive import ACTIVE_CONSULTATION_PLAN, require_unarchived
 from decimal import Decimal
 from hashlib import sha256
 import json
@@ -167,6 +168,7 @@ class PaymentCompletionService:
             plan = await self.db.treatment_plans.find_one({'id': plan_id})
             if not plan:
                 raise HTTPException(404, 'Treatment plan not found')
+            require_unarchived(plan)
             if plan.get('payment_completion_policy') != AUTO_COMPLETION_POLICY:
                 raise HTTPException(409, 'Automatic settlement requires a new auto-completion plan; history is not migrated')
             events = plan.get('accounting_events') or []
@@ -230,7 +232,7 @@ class PaymentCompletionService:
             fields = {k: deepcopy(result_plan[k]) for k in ('services', 'paid_amount', 'payment_status', 'payment_date',
                 'advance_balance_kzt', 'execution_status', 'started_at', 'completed_at', 'updated_at') if k in result_plan}
             fields['payment_status'] = 'paid' if all(r.get('payment_status') == 'paid' for r in result_plan['services']) else 'partially_paid'
-            query = {'id': plan_id}
+            query = {'id': plan_id, **ACTIVE_CONSULTATION_PLAN}
             for key in ('services', 'accounting_events', 'paid_amount', 'updated_at', 'assigned_doctor_id',
                         'payment_completion_policy', 'deposit_balance', 'deposit_amount', 'extra_deposit'):
                 query[key] = plan.get(key)

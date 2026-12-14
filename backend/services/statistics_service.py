@@ -1,6 +1,7 @@
 """
 Statistics service - business logic for statistics calculations
 """
+from services.consultation_archive import ACTIVE_CONSULTATION_PLAN
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from datetime import datetime, timedelta
 from typing import Optional, Dict, Any, List
@@ -334,7 +335,7 @@ class StatisticsService:
             date_filter["created_at"] = date_query
         
         # Get all treatment plans
-        all_plans = await self.db.treatment_plans.find(date_filter).to_list(None)
+        all_plans = await self.db.treatment_plans.find({**date_filter, **ACTIVE_CONSULTATION_PLAN}).to_list(None)
         
         # Calculate statistics
         total_plans = len(all_plans)

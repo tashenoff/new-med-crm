@@ -13,6 +13,7 @@ from routers.auth import get_current_active_user
 from database import get_database
 from clinic_boundary import assert_single_clinic
 from permission_policy import has_permission
+from services.consultation_archive import require_unarchived
 from treatment_payment_access import PAYMENT_ROUTES, check_payment_staff
 
 PUBLIC = {
@@ -99,6 +100,8 @@ def requirements(path, method, module=''):
         family = 'calendar' if '/schedule' in path or '/available/' in path else 'doctors'
     elif path.startswith(('/api/appointments', '/api/rooms', '/api/room-schedules')):
         family = 'calendar'
+    elif path == '/api/reports/services-report/operations':
+        return () if read else None  # Endpoint enforces exact role, access and receipt ownership.
     elif path.startswith('/api/reports/'):
         return ('statistics_view',)
     elif path.startswith('/api/icd10'):
@@ -220,6 +223,7 @@ async def check_financial_side_effects(request, path, user, db):
     identity = request.path_params.get('plan_id')
     previous = await db.treatment_plans.find_one({'id': identity}) if identity else {}
     previous = previous or {}
+    require_unarchived(previous)
     if request.method == 'POST' and path in PAYMENT_ROUTES:
         check_payment_staff(user)
         # Existing full-payment auto-completion is an intrinsic receipt effect.

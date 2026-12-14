@@ -2,7 +2,8 @@
 Services router - HTTP endpoints for service prices and services operations
 Uses ServicePriceService for business logic
 """
-from fastapi import APIRouter, HTTPException, Depends, status, Query
+from fastapi import APIRouter, HTTPException, Depends, status, Query, Response
+from services.consultation_archive import ACTIVE_CONSULTATION_PLAN
 from typing import List, Optional
 from datetime import datetime
 
@@ -18,7 +19,8 @@ from models.services import (
 # Import auth dependencies
 from models.auth import UserInDB, UserRole
 from routers.auth import get_current_active_user, require_role
-from database import db
+from database import db, get_database
+from services.service_report_operations import check_summary_scope, load_report, report_scope
 
 # Import service
 from services.service_price_service import ServicePriceService
@@ -187,6 +189,24 @@ async def initialize_default_services(
 # Reports Endpoints
 # ============================================================================
 
+@services_api_router.get("/reports/services-report/operations")
+async def get_service_payment_operations(
+    response: Response,
+    year: int = Query(ge=1970, le=9998),
+    month: Optional[int] = Query(None, ge=1, le=12),
+    payment_method: Optional[str] = Query(None, max_length=260),
+    employee_id: Optional[str] = Query(None, max_length=160),
+    page: int = Query(1, ge=1, le=1000),
+    page_size: int = Query(50, ge=1, le=100),
+    current_user: UserInDB = Depends(get_current_active_user),
+    report_db=Depends(get_database),
+):
+    scope = report_scope(current_user)
+    response.headers['Cache-Control'] = 'private, no-store'
+    return await load_report(report_db, scope=scope, user_id=current_user.id, year=year,
+        month=month, method_id=payment_method, actor_id=employee_id, page=page, page_size=page_size)
+
+
 @services_api_router.get("/reports/services-report")
 async def get_services_report(
     year: Optional[int] = Query(None, ge=1, le=9998),
@@ -206,8 +226,9 @@ async def get_services_report(
     - categories: фильтр по категориям/специальностям (через запятую, например "Терапия,Хирургия")
     - doctor_ids: фильтр по врачам (ID через запятую)
     """
+    check_summary_scope(current_user)
     # Формируем фильтр по дате
-    date_filter = {}
+    date_filter = dict(ACTIVE_CONSULTATION_PLAN)
     if year is not None:
         start_date = datetime(year, month or 1, 1, 0, 0, 0)
         if month is not None:
@@ -217,6 +238,7 @@ async def get_services_report(
         else:
             end_date = datetime(year + 1, 1, 1, 0, 0, 0)
         date_filter = {
+            **ACTIVE_CONSULTATION_PLAN,
             "created_at": {
                 "$gte": start_date,
                 "$lt": end_date
@@ -310,8 +332,9 @@ async def get_service_detail_report(
     from urllib.parse import unquote
     decoded_service_name = unquote(service_name).strip()
 
+    check_summary_scope(current_user)
     # Формируем фильтр по дате
-    date_filter = {}
+    date_filter = dict(ACTIVE_CONSULTATION_PLAN)
     if year is not None:
         start_date = datetime(year, month or 1, 1, 0, 0, 0)
         if month is not None:
@@ -321,6 +344,7 @@ async def get_service_detail_report(
         else:
             end_date = datetime(year + 1, 1, 1, 0, 0, 0)
         date_filter = {
+            **ACTIVE_CONSULTATION_PLAN,
             "created_at": {
                 "$gte": start_date,
                 "$lt": end_date
@@ -468,6 +492,7 @@ async def get_services_report_filters(
     - специальности (из справочника specialties)
     - список врачей
     """
+    check_summary_scope(current_user)
     # Получаем специальности из справочника specialties
     specialties_docs = await db.specialties.find(
         {"is_active": True},

@@ -91,8 +91,12 @@ class RoomService:
         logger.info(f"Room deleted: {room_id}")
         return {"message": "Room deleted successfully"}
     
-    async def get_rooms_with_schedule(self) -> List[RoomWithSchedule]:
-        """Get all rooms with their schedules"""
+    async def get_rooms_with_schedule(self, date_from=None, date_to=None) -> List[RoomWithSchedule]:
+        """Get weekly templates and, if requested, monthly overrides for the visible range."""
+        from services.monthly_schedule import monthly_plans_for_range, monthly_room_info
+        if bool(date_from) != bool(date_to):
+            raise HTTPException(400, "Укажите обе границы периода.")
+        monthly = await monthly_plans_for_range(self.db, date_from, date_to) if date_from else []
         try:
             rooms = await self.db.rooms.find({"is_active": True}).sort("name", 1).to_list(1000)
             rooms_with_schedule = []
@@ -116,9 +120,15 @@ class RoomService:
                             logger.error(f"Error processing schedule {schedule.get('id', 'unknown')}: {e}")
                             continue
                     
+                    shifts, overrides = monthly_room_info(room["id"], monthly, date_from, date_to)
+                    weekly_doctor_ids = {row.doctor_id for row in schedule_data}
                     room_with_schedule = RoomWithSchedule(
-                        **room_data,
-                        schedule=schedule_data
+                        **room_data, schedule=schedule_data, calendar_shifts=shifts,
+                        calendar_overrides=[
+                            {"month": item["month"], "doctor_ids": [
+                                doctor_id for doctor_id in item["doctor_ids"] if doctor_id in weekly_doctor_ids
+                            ]} for item in overrides
+                        ],
                     )
                     rooms_with_schedule.append(room_with_schedule)
                     

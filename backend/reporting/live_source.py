@@ -118,12 +118,12 @@ def verify_finance_plan(plan):
 
 
 def amounts_due_projection():
-    return {**plan_projection(), "total_cost": 1}
+    return {**plan_projection(), "total_cost": 1, "consultation_archived_at": 1}
 
 
 def services_rendered_projection():
     fields = {
-        "id", "clinic_id", "created_at", "paid_amount", "total_cost", "assigned_doctor_id",
+        "id", "clinic_id", "created_at", "paid_amount", "total_cost", "assigned_doctor_id", "consultation_archived_at",
         "services.service_name", "services.category", "services.price_per_unit", "services.price",
         "services.total_price", "services.quantity_total", "services.quantity", "services.payment_status",
     }
@@ -200,10 +200,12 @@ class LiveReadAdapter:
         self.guard(scope)
         async with await self.db.client.start_session(snapshot=True) as session:
             plans = await self.records(self.db.treatment_plans, amounts_due_projection(), session)
-        return AmountsDueSnapshot(plans, self.coverage(scope, period))
+        return AmountsDueSnapshot(tuple(plan for plan in plans if plan.get("consultation_archived_at") is None),
+                                  self.coverage(scope, period))
 
     async def services_rendered(self, scope, period):
         self.guard(scope)
         async with await self.db.client.start_session(snapshot=True) as session:
             plans = await self.records(self.db.treatment_plans, services_rendered_projection(), session)
-        return ServicesRenderedSnapshot(plans, self.coverage(scope, period))
+        return ServicesRenderedSnapshot(tuple(plan for plan in plans if plan.get("consultation_archived_at") is None),
+                                        self.coverage(scope, period))

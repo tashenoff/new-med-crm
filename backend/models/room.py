@@ -128,6 +128,22 @@ class RoomScheduleUpdate(BaseModel):
         return v
 
 
+class DatedRoomShift(BaseModel):
+    id: str
+    doctor_id: str
+    room_id: str
+    date: str
+    day_of_week: int
+    start_time: str
+    end_time: str
+    is_active: bool = True
+
+
+class MonthlyRoomOverride(BaseModel):
+    month: str
+    doctor_ids: List[str]
+
+
 class RoomWithSchedule(BaseModel):
     """Room model with schedule information"""
     id: str
@@ -138,6 +154,8 @@ class RoomWithSchedule(BaseModel):
     created_at: datetime
     updated_at: datetime
     schedule: List[RoomSchedule] = []
+    calendar_shifts: List[DatedRoomShift] = []
+    calendar_overrides: List[MonthlyRoomOverride] = []
     
     @validator('number', pre=True)
     def convert_number_to_string(cls, v):

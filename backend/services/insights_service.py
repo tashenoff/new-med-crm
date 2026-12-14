@@ -1,4 +1,5 @@
 from __future__ import annotations
+from services.consultation_archive import ACTIVE_CONSULTATION_PLAN
 
 import asyncio
 import json
@@ -69,7 +70,7 @@ class InsightsService:
         iso_lookback = lookback_date.isoformat()
 
         overdue_filters = {"payment_status": {"$in": ["overdue", "partially_paid"]}}
-        overdue_plans = await self.db.treatment_plans.find(overdue_filters).to_list(None)
+        overdue_plans = await self.db.treatment_plans.find({**overdue_filters, **ACTIVE_CONSULTATION_PLAN}).to_list(None)
         overdue_count = len(overdue_plans)
         overdue_amount = sum(
             max((plan.get("total_cost") or 0) - (plan.get("paid_amount") or 0), 0) for plan in overdue_plans

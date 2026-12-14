@@ -9,6 +9,8 @@ from models.consultation import (
 from services.consultation_service import consultation_service
 from dependencies import get_current_user
 from models.auth import User
+from permission_policy import has_permission
+from services.consultation_archive import archive_consultation
 
 router = APIRouter(prefix="/api", tags=["consultations"])
 
@@ -106,6 +108,15 @@ async def update_consultation_sheet(
             detail="Consultation sheet not found"
         )
     return sheet
+
+
+@router.post("/consultation-sheets/{sheet_id}/archive")
+async def archive_consultation_sheet(sheet_id: str, current_user: User = Depends(get_current_user)):
+    if not all(has_permission(current_user, key) for key in ("patients_view", "patients_edit")):
+        raise HTTPException(403, "Недостаточно прав для архивации консультации.")
+    if not await archive_consultation(consultation_service.db, sheet_id, current_user.id):
+        raise HTTPException(404, "Консультационный лист не найден.")
+    return {"archived": True}
 
 
 @router.delete("/consultation-sheets/{sheet_id}")

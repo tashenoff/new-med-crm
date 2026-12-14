@@ -2,6 +2,7 @@
 from datetime import datetime
 
 from fastapi import HTTPException
+from services.monthly_schedule import effective_doctor_schedule, find_doctor_plan
 
 
 INACTIVE_STATUSES = ("cancelled", "no_show")
@@ -30,14 +31,16 @@ async def validate_booking(db, appointment, exclude_id=None):
     start, end = interval(appointment)
     if end - start < 30:
         raise HTTPException(400, "Минимальная длительность приёма — 30 минут")
-    if not appointment.get("complex_id"):
-        day = datetime.strptime(appointment["appointment_date"], "%Y-%m-%d").weekday()
-        schedules = await db.doctor_schedules.find({
-            "doctor_id": appointment["doctor_id"], "day_of_week": day, "is_active": True,
-        }).to_list(None)
+    day = appointment["appointment_date"]
+    monthly = await db.doctor_monthly_schedules.find_one({"_id": day[:7]}) or {}
+    if not appointment.get("complex_id") or find_doctor_plan(monthly, appointment["doctor_id"]) is not None:
+        schedules = await effective_doctor_schedule(db, appointment["doctor_id"], day, monthly)
         def fits(schedule):
             shift_start, shift_end = interval({"appointment_time": schedule["start_time"], "end_time": schedule["end_time"]})
-            return shift_start <= start < end <= shift_end
+            room_matches = not schedule.get("date") or not appointment.get("room_id") or (
+                appointment["room_id"] == schedule.get("room_id")
+            )
+            return room_matches and shift_start <= start < end <= shift_end
         if not any(fits(schedule) for schedule in schedules):
             raise HTTPException(400, "Запись не помещается в рабочее расписание врача")
 
@@ -66,13 +69,20 @@ async def resolve_booking_time(db, appointment):
     if duration < 30:
         raise HTTPException(400, "Минимальная длительность приёма — 30 минут")
     try:
-        day = datetime.strptime(resolved["appointment_date"], "%Y-%m-%d").weekday()
+        datetime.strptime(resolved["appointment_date"], "%Y-%m-%d")
     except (KeyError, TypeError, ValueError):
         raise HTTPException(400, "Некорректная дата записи") from None
     if not resolved.get("doctor_id"):
         raise HTTPException(400, "Выберите врача")
     if resolved.get("status") in INACTIVE_STATUSES:
         return resolved
+    date_str = resolved["appointment_date"]
+    monthly = await db.doctor_monthly_schedules.find_one({"_id": date_str[:7]}) or {}
+    planned = find_doctor_plan(monthly, resolved["doctor_id"]) is not None
+    if planned and not resolved.get("room_id"):
+        planned_rows = await effective_doctor_schedule(db, resolved["doctor_id"], date_str, monthly)
+        if planned_rows:
+            resolved["room_id"] = planned_rows[0]["room_id"]
     resources = [{"doctor_id": resolved["doctor_id"]}]
     if resolved.get("room_id"):
         resources.append({"room_id": resolved["room_id"]})
@@ -80,11 +90,10 @@ async def resolve_booking_time(db, appointment):
         "status": {"$nin": list(INACTIVE_STATUSES)}, "$or": resources}).to_list(None)
     occupied = sorted(interval(row) for row in rows)
     if any(start < other_end and other_start < end for other_start, other_end in occupied):
-        if resolved.get("complex_id"):
+        if resolved.get("complex_id") and not planned:
             windows = [(0, 24 * 60 - 1)]  # Preserve the existing manual complex exception.
         else:
-            schedules = await db.doctor_schedules.find({"doctor_id": resolved["doctor_id"],
-                "day_of_week": day, "is_active": True}).to_list(None)
+            schedules = await effective_doctor_schedule(db, resolved["doctor_id"], date_str, monthly)
             windows = sorted(interval({"appointment_time": row["start_time"], "end_time": row["end_time"]})
                 for row in schedules if not resolved.get("room_id") or not row.get("room_id")
                 or row["room_id"] == resolved["room_id"])

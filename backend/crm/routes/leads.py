@@ -4,6 +4,7 @@ Leads Routes - API маршруты для работы с лидами
 """
 
 from fastapi import APIRouter, HTTPException, Depends, Query
+from services.consultation_archive import ACTIVE_CONSULTATION_PLAN
 from typing import List, Optional
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
@@ -21,6 +22,7 @@ from services.patient_phone import normalize_patient_phone
 from services.patient_origin import crm_lead_origin, patient_notes_from_lead
 
 from ..dependencies import get_database
+from routers.auth import get_current_active_user
 
 leads_router = APIRouter(prefix="/leads", tags=["Leads"])
 
@@ -70,7 +72,7 @@ async def lead_to_response(lead, db: AsyncIOMotorDatabase, strict_identity: bool
     # Если нашли patient_id, получаем планы лечения
     if patient_id:
         # Получаем все планы лечения для этого пациента
-        treatment_plans = await db.treatment_plans.find({"patient_id": patient_id}).to_list(None)
+        treatment_plans = await db.treatment_plans.find({"patient_id": patient_id, **ACTIVE_CONSULTATION_PLAN}).to_list(None)
         
         if treatment_plans:
             # Суммируем total_cost из всех планов лечения
@@ -452,7 +454,8 @@ async def get_leads_statistics(
 async def schedule_appointment_from_lead(
     lead_id: str,
     appointment_data: dict,
-    db: AsyncIOMotorDatabase = Depends(get_database)
+    db: AsyncIOMotorDatabase = Depends(get_database),
+    current_user=Depends(get_current_active_user),
 ):
     """Назначить прием прямо из заявки.
 
@@ -501,6 +504,17 @@ async def schedule_appointment_from_lead(
         })
 
         
+        # Validate the payment choice before CRM/patient records are changed.
+        booking_deposit = appointment_data.get("deposit")
+        try:
+            has_deposit = float(booking_deposit or 0) > 0
+        except (TypeError, ValueError):
+            has_deposit = False
+        payment_fields = {}
+        if has_deposit and appointment_data.get("payment_type_id") is not None:
+            from services.deposit_payment import deposit_payment_fields
+            payment_fields = await deposit_payment_fields(db, appointment_data["payment_type_id"])
+
         # Работаем напрямую с базой данных
         patients_collection = db["patients"]
         appointments_collection = db["appointments"]
@@ -627,6 +641,7 @@ async def schedule_appointment_from_lead(
             "price": price,
             "deposit": deposit,
             "deposit_type": deposit_type,
+            **payment_fields,
             # Источник из лида
             "source": appointment_source,
             "source_id": appointment_source_id,
@@ -635,6 +650,13 @@ async def schedule_appointment_from_lead(
             "updated_at": datetime.utcnow()
         }
         
+        if deposit and deposit > 0:
+            from routers.appointments import appointment_deposit_kzt
+            from services.service_report_operations import deposit_report_event
+            entry = deposit_report_event(new_appointment, 0, appointment_deposit_kzt(new_appointment),
+                                         current_user.id, new_appointment["created_at"])
+            if entry:
+                new_appointment["deposit_report_events"] = [entry]
         await appointments_collection.insert_one(new_appointment)
         
         # Вычисляем фактическую сумму депозита и обновляем лид

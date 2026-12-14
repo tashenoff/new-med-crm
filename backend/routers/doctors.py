@@ -28,6 +28,9 @@ from database import db
 
 # Import services
 from services.doctor_service import DoctorService
+from services.monthly_schedule import (
+    MonthlyScheduleWrite, ensure_weekly_room_not_conflicting, get_monthly_plan, save_monthly_plan,
+)
 from services.salary_service import SalaryService
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
@@ -212,6 +215,24 @@ async def get_doctor_schedule(
     return [DoctorSchedule(**schedule) for schedule in schedules]
 
 
+@doctors_router.get("/{doctor_id}/schedule-month")
+async def get_doctor_schedule_month(
+    doctor_id: str,
+    month: str,
+    current_user: UserInDB = Depends(get_current_active_user),
+):
+    return await get_monthly_plan(db, doctor_id, month)
+
+
+@doctors_router.put("/{doctor_id}/schedule-month")
+async def put_doctor_schedule_month(
+    doctor_id: str,
+    body: MonthlyScheduleWrite,
+    current_user: UserInDB = Depends(require_role([UserRole.ADMIN, UserRole.SUPER_ADMIN])),
+):
+    return await save_monthly_plan(db, doctor_id, body)
+
+
 @doctors_router.put("/{doctor_id}/schedule/{schedule_id}", response_model=DoctorSchedule)
 async def update_doctor_schedule(
     doctor_id: str,
@@ -251,6 +272,8 @@ async def update_doctor_schedule(
         if other:
             raise HTTPException(400, "Schedule already exists for this day")
         if room_id:
+            await ensure_weekly_room_not_conflicting(db, room_id, doctor_id, prospective["day_of_week"],
+                                                    start_time.strftime("%H:%M"), end_time.strftime("%H:%M"))
             schedules = await db.room_schedules.find({"room_id": room_id,
                 "day_of_week": prospective["day_of_week"], "is_active": True}).to_list(None)
             for other in schedules:
@@ -507,6 +530,9 @@ async def create_doctor_schedule_with_room(
         if not room:
             raise HTTPException(status_code=404, detail="Кабинет не найден")
         
+        await ensure_weekly_room_not_conflicting(db, schedule_data.room_id, doctor_id, schedule_data.day_of_week,
+                                                start_dt.strftime("%H:%M"), end_dt.strftime("%H:%M"))
+
         # Check for time conflicts in the room
         conflicting_schedules = await db.room_schedules.find({
             "room_id": schedule_data.room_id,

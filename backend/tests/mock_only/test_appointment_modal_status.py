@@ -30,6 +30,9 @@ def matches(document, query):
                 elif operator == "$nin":
                     if actual in value:
                         return False
+                elif operator == "$type" and value == "date":
+                    if not isinstance(actual, datetime):
+                        return False
                 elif operator == "$regex":
                     if not re.search(value, actual or ""):
                         return False
@@ -45,12 +48,17 @@ class MemoryCollection:
         self.rows = deepcopy(list(rows))
         self.writes = []
 
-    async def find_one(self, query):
+    async def find_one(self, query, projection=None):
         return next((deepcopy(row) for row in self.rows if matches(row, query)), None)
 
     def find(self, query):
         rows = [deepcopy(row) for row in self.rows if matches(row, query)]
-        return SimpleNamespace(to_list=AsyncMock(return_value=rows))
+        cursor = SimpleNamespace(to_list=AsyncMock(return_value=rows))
+        def sort(key, direction=1):
+            rows.sort(key=lambda row: row.get(key) or '', reverse=direction < 0)
+            return cursor
+        cursor.sort = sort
+        return cursor
 
     async def count_documents(self, query):
         return sum(matches(row, query) for row in self.rows)
@@ -140,6 +148,7 @@ def harness(monkeypatch):
         deposit_type="fixed", status="confirmed", reason="Fixture visit", notes="Before").model_dump()
     db = SimpleNamespace(
         appointments=MemoryCollection([appointment]),
+        doctor_monthly_schedules=MemoryCollection(),
         patients=MemoryCollection([dict(id="patient-fixture", full_name="Fixture Patient", phone="+70000000801")]),
         doctors=MemoryCollection([dict(id="doctor-fixture", full_name="Fixture Doctor", is_active=True)]),
         rooms=MemoryCollection([dict(id="room-fixture", name="Fixture room")]),

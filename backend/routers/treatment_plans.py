@@ -1,3 +1,4 @@
+from services.consultation_archive import ACTIVE_CONSULTATION_PLAN
 """
 Treatment Plans router - HTTP endpoints for treatment plan operations
 Uses TreatmentPlanService and StatisticsService for business logic
@@ -120,6 +121,7 @@ async def get_patient_statistics(
     
     # Aggregate patient statistics
     pipeline = [
+        {"$match": ACTIVE_CONSULTATION_PLAN},
         {
             "$group": {
                 "_id": "$patient_id",
@@ -473,7 +475,7 @@ async def mark_service_procedure_completed(
     
     # Сохранить изменения
     result = await db.treatment_plans.update_one(
-        {"id": plan_id, "accounting_events.0": {"$exists": False}},
+        {"id": plan_id, "accounting_events.0": {"$exists": False}, **ACTIVE_CONSULTATION_PLAN},
         {"$set": {
             "services": plan["services"],
             "execution_status": plan["execution_status"],
@@ -535,7 +537,7 @@ async def complete_course_session(
     
     # Сохранить изменения
     result = await db.treatment_plans.update_one(
-        {"id": plan_id, "accounting_events.0": {"$exists": False}},
+        {"id": plan_id, "accounting_events.0": {"$exists": False}, **ACTIVE_CONSULTATION_PLAN},
         {"$set": {
             "services": plan["services"],
             "updated_at": datetime.utcnow()

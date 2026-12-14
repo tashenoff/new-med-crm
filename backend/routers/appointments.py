@@ -2,6 +2,9 @@ from crm.services.funnel_journal import FunnelLeadCollection
 from services.attribution import checked_attribution, dimensions
 from services.appointment_status_policy import guard_appointment_status
 from services.appointment_scheduling import validate_booking, needs_booking_validation, resolve_booking_time
+from services.monthly_schedule import effective_doctor_schedule
+from services.service_report_operations import deposit_report_event
+from services.deposit_payment import deposit_payment_fields
 from fastapi import APIRouter, HTTPException, Depends, status
 from pydantic import BaseModel
 from typing import List, Optional, Union
@@ -100,6 +103,19 @@ def appointment_assignments(plans, appointment_id):
     return assigned
 
 
+async def release_unfunded_archived_claim(db, source_query, appointment_id, plan):
+    # Archive is permanent in this workflow. Its CAS forbids any receipt, and
+    # writers separately refuse archives. Release only an unfinished reservation
+    # that lost the race; never edit the appointment's deposit or a paid plan.
+    if (plan.get("consultation_archived_at") is None or plan.get("accounting_events")
+            or appointment_assignments([plan], appointment_id)):
+        return False
+    await db.appointments.update_one(source_query, {
+        "$pull": {"treatment_plan_deposit_claims": {"plan_id": plan["id"]}},
+    })
+    return True
+
+
 async def reserve_appointment_deposit(db, source_query, appointment_id, plan_id, requested):
     # Reserve before the plan write. A failed plan write leaves an immutable claim
     # that the same appointment retry replays; another plan cannot spend it.
@@ -110,6 +126,8 @@ async def reserve_appointment_deposit(db, source_query, appointment_id, plan_id,
         claims = source.get("treatment_plan_deposit_claims", [])
         plans = await db.treatment_plans.find({"patient_id": source["patient_id"]}).sort([
             ("created_at", 1), ("id", 1)]).to_list(None)
+        if any(plan["id"] == plan_id and plan.get("consultation_archived_at") is not None for plan in plans):
+            return money(0, "zero")
         assigned = appointment_assignments(plans, appointment_id)
         for claim in claims:
             amount = money(claim["amount_kzt"], "reserved appointment deposit")
@@ -147,11 +165,12 @@ async def reject_assigned_appointment_edit(db, appointment):
         raise HTTPException(409, "Assigned appointment deposit source is immutable")
 
 
-async def apply_deposit_to_treatment_plans(patient_id: str, deposit_amount: float, appointment_id: str, db: AsyncIOMotorDatabase):
+async def apply_deposit_to_treatment_plans(patient_id: str, deposit_amount: float, appointment_id: str, db: AsyncIOMotorDatabase, *, archive_retry=True):
     """Применить депозит записи к планам лечения пациента"""
     if not deposit_amount or deposit_amount <= 0:
         return
     
+    reserved_plan_id = None
     try:
         # Находим все активные планы лечения пациента (не завершенные и не отмененные)
         active_plans = await db.treatment_plans.find({"patient_id": patient_id}).sort([
@@ -163,6 +182,18 @@ async def apply_deposit_to_treatment_plans(patient_id: str, deposit_amount: floa
             source = await db.appointments.find_one(source_query)
         if not source or appointment_deposit_kzt(source) != money(deposit_amount, "appointment deposit"):
             raise HTTPException(409, "Appointment deposit must match the actual stored receipt")
+        async def record_receipt(plan_id, amount):
+            reserved = await db.appointments.find_one(source_query)
+            snapshot = ({ "payment_method_id": reserved["payment_type_id"],
+                          "payment_method_name": reserved["payment_type_name"] }
+                        if reserved and reserved.get("payment_type_id") and reserved.get("payment_type_name") else {})
+            return await AccountingLedgerService(db).record_patient_deposit(
+                plan_id, appointment_id, float(amount), "appointment:" + appointment_id, **snapshot)
+
+        claims = {claim["plan_id"] for claim in source.get("treatment_plan_deposit_claims", [])}
+        for archived in active_plans:
+            if archived["id"] in claims and archived.get("consultation_archived_at") is not None:
+                await release_unfunded_archived_claim(db, source_query, appointment_id, archived)
         assignments_by_plan = appointment_assignments(active_plans, appointment_id)
         assigned = sum(assignments_by_plan.values(), money(0, "zero"))
         remaining_deposit = money(deposit_amount, "appointment deposit") - assigned
@@ -171,6 +202,9 @@ async def apply_deposit_to_treatment_plans(patient_id: str, deposit_amount: floa
 
         
         for plan in active_plans:
+            reserved_plan_id = None
+            if plan.get("consultation_archived_at") is not None:
+                continue
             if is_ledger_plan(plan):
                 balance = patient_deposit_balance(plan.get("accounting_events", []), plan["id"])
                 if plan["id"] in assignments_by_plan:
@@ -178,10 +212,12 @@ async def apply_deposit_to_treatment_plans(patient_id: str, deposit_amount: floa
                 pending = next((claim for claim in source.get("treatment_plan_deposit_claims", [])
                                 if claim["plan_id"] == plan["id"]), None)
                 if pending:
+                    reserved_plan_id = plan["id"]
                     amount = await reserve_appointment_deposit(db, source_query, appointment_id, plan["id"],
                         money(pending["amount_kzt"], "reserved appointment deposit"))
-                    await AccountingLedgerService(db).record_patient_deposit(plan["id"], appointment_id, float(amount), "appointment:" + appointment_id)
-                    remaining_deposit -= amount
+                    if amount:
+                        await record_receipt(plan["id"], amount)
+                        remaining_deposit -= amount
                     continue
                 if plan.get("status") in ("completed", "cancelled") or plan.get("payment_status") == "paid":
                     continue
@@ -189,9 +225,10 @@ async def apply_deposit_to_treatment_plans(patient_id: str, deposit_amount: floa
                                 for row in plan.get("services", [])), money(0, "zero")) - money(plan.get("paid_amount", 0), "paid_amount") - balance
                 amount = min(remaining_deposit, max(money(0, "zero"), capacity))
                 if amount:
+                    reserved_plan_id = plan["id"]
                     amount = await reserve_appointment_deposit(db, source_query, appointment_id, plan["id"], amount)
                 if amount:
-                    await AccountingLedgerService(db).record_patient_deposit(plan["id"], appointment_id, float(amount), "appointment:" + appointment_id)
+                    await record_receipt(plan["id"], amount)
                     remaining_deposit -= amount
                 continue
             if plan.get("status") in ("completed", "cancelled") or plan.get("payment_status") == "paid":
@@ -213,6 +250,7 @@ async def apply_deposit_to_treatment_plans(patient_id: str, deposit_amount: floa
             
             # Сколько депозита применить к этому плану
             deposit_to_apply = float(min(remaining_deposit, money(remaining_to_pay, "remaining_to_pay")))
+            reserved_plan_id = plan["id"]
             deposit_to_apply = float(await reserve_appointment_deposit(
                 db, source_query, appointment_id, plan["id"], money(deposit_to_apply, "deposit_to_apply")))
             if not deposit_to_apply:
@@ -275,7 +313,12 @@ async def apply_deposit_to_treatment_plans(patient_id: str, deposit_amount: floa
         if remaining_deposit > 0:
             print(f"Остаток депозита {remaining_deposit}_tng будет применен к следующим планам лечения")
     
-    except HTTPException:
+    except HTTPException as exc:
+        if archive_retry and exc.status_code == 409 and reserved_plan_id:
+            current = await db.treatment_plans.find_one({"id": reserved_plan_id})
+            if current and await release_unfunded_archived_claim(db, source_query, appointment_id, current):
+                return await apply_deposit_to_treatment_plans(
+                    patient_id, deposit_amount, appointment_id, db, archive_retry=False)
         raise
     except Exception as e:
         raise HTTPException(503, "Patient deposit assignment failed; retry the appointment operation") from e
@@ -284,16 +327,8 @@ async def apply_deposit_to_treatment_plans(patient_id: str, deposit_amount: floa
 async def check_doctor_availability(doctor_id: str, appointment_date: str, appointment_time: str, db: AsyncIOMotorDatabase):
     """Check if doctor is available on the given date and time"""
     try:
-        # Parse the date to get day of week (0 = Monday, 6 = Sunday)
-        date_obj = datetime.strptime(appointment_date, "%Y-%m-%d")
-        day_of_week = date_obj.weekday()  # 0 = Monday, 6 = Sunday
-        
-        # Get doctor's schedule for this day of week
-        schedule = await db.doctor_schedules.find_one({
-            "doctor_id": doctor_id,
-            "day_of_week": day_of_week,
-            "is_active": True
-        })
+        schedules = await effective_doctor_schedule(db, doctor_id, appointment_date)
+        schedule = schedules[0] if schedules else None
         
         if not schedule:
             return False, f"Врач не работает в этот день недели"
@@ -424,6 +459,8 @@ async def create_appointment(
         raise HTTPException(status_code=403, detail="You can only create appointments for yourself")
     
     appointment_dict = appointment.dict()
+    if appointment.deposit and appointment.deposit > 0 and appointment.payment_type_id is not None:
+        appointment_dict.update(await deposit_payment_fields(db, appointment.payment_type_id))
     appointment_dict.update(await checked_attribution(db, appointment_dict))
 
     # Резолюция кабинета, если не передан: берём room_schedule врача на этот день недели.
@@ -435,19 +472,30 @@ async def create_appointment(
         except (TypeError, ValueError):
             appointment_datetime = None
         if appointment_datetime is not None:
-            day_of_week = appointment_datetime.weekday()
-            room_sched = await db.room_schedules.find_one({
-                "doctor_id": appointment.doctor_id,
-                "day_of_week": day_of_week,
-                "is_active": True,
-            })
+            day = appointment_datetime.date().isoformat()
+            monthly = await db.doctor_monthly_schedules.find_one({"_id": day[:7]}) or {}
+            if any(p["doctor_id"] == appointment.doctor_id for p in monthly.get("plans", [])):
+                rows = await effective_doctor_schedule(db, appointment.doctor_id, day, monthly)
+                room_sched = rows[0] if rows else None
+            else:
+                room_sched = await db.room_schedules.find_one({
+                    "doctor_id": appointment.doctor_id,
+                    "day_of_week": appointment_datetime.weekday(),
+                    "is_active": True,
+                })
             if room_sched and room_sched.get("room_id"):
                 appointment_dict["room_id"] = room_sched["room_id"]
 
     appointment_dict = await resolve_booking_time(db, appointment_dict)
     guard_appointment_status(appointment.dict(), appointment.status)
     appointment_obj = Appointment(**appointment_dict)
-    await db.appointments.insert_one(appointment_obj.dict())
+    appointment_doc = appointment_obj.dict()
+    if (appointment_obj.deposit or 0) > 0 and current_user.role != UserRole.PATIENT:
+        entry = deposit_report_event(appointment_doc, 0, appointment_deposit_kzt(appointment_doc),
+                                     current_user.id, datetime.utcnow())
+        if entry:
+            appointment_doc["deposit_report_events"] = [entry]
+    await db.appointments.insert_one(appointment_doc)
 
     if appointment_obj.status == AppointmentStatus.COMPLETED:
         await refresh_patient_appointments_count(db, appointment.patient_id)
@@ -550,8 +598,8 @@ async def create_appointment(
         
         # Получаем информацию о кабинете если указан
         cabinet_name = None
-        if appointment.room_id:
-            room = await db.rooms.find_one({"id": appointment.room_id})
+        if appointment_obj.room_id:
+            room = await db.rooms.find_one({"id": appointment_obj.room_id})
             if room:
                 cabinet_name = room.get('name', '')
         
@@ -560,8 +608,8 @@ async def create_appointment(
             patient_phone=patient.get('phone'),
             patient_name=patient_name,
             doctor_name=doctor_name,
-            appointment_date=appointment.appointment_date,
-            appointment_time=appointment.appointment_time,
+            appointment_date=appointment_obj.appointment_date,
+            appointment_time=appointment_obj.appointment_time,
             cabinet=cabinet_name,
             patient_id=appointment.patient_id, appointment_id=appointment_obj.id,
         )
@@ -898,26 +946,41 @@ async def update_appointment(
             "appointment_date" in update_dict and update_dict["appointment_date"] != existing.get("appointment_date")):
         guard_appointment_status({**existing, **update_dict}, update_dict.get("status", existing.get("status")))
 
-    receipt_fields = ("patient_id", "deposit", "deposit_type", "price")
-    receipt_changed = any(key in update_dict and update_dict[key] != existing.get(key) for key in receipt_fields)
+    prospective = {**existing, **update_dict}
+    has_deposit = (prospective.get("deposit") or 0) > 0
+    had_deposit = (existing.get("deposit") or 0) > 0
+    receipt_fields = ("patient_id", "deposit", "deposit_type", "price", "payment_type_id")
+    receipt_changed = any(key in update_dict and update_dict[key] != existing.get(key)
+                          for key in receipt_fields)
     query = {"id": appointment_id}
     if receipt_changed:
         await reject_assigned_appointment_edit(db, existing)
         query.update({key: existing.get(key) for key in receipt_fields})
         query["treatment_plan_deposit_claims"] = existing.get("treatment_plan_deposit_claims")
 
-    if receipt_changed:
-        # Validate the stored source amount before persisting it. Claims and
-        # event-backed assignments remain immutable; no refund is invented.
-        prospective = {**existing, **update_dict}
-        update_dict["deposit_assignment_pending"] = appointment_deposit_kzt(prospective) > 0
+        method_changed = prospective.get("payment_type_id") != existing.get("payment_type_id")
+        method = prospective.get("payment_type_id")
+        if has_deposit and (method_changed or (not had_deposit and method)):
+            update_dict.update(await deposit_payment_fields(db, method))
+        elif had_deposit and not has_deposit:
+            update_dict.update(payment_type_id=None, payment_type_name=None)
+        # The selected method, like the amount, cannot rewrite an assigned receipt.
+        update_dict["deposit_assignment_pending"] = appointment_deposit_kzt({**existing, **update_dict}) > 0
     update_dict["updated_at"] = datetime.utcnow()
     
     prospective = {**existing, **update_dict}
     if needs_booking_validation(existing, prospective):
         await validate_booking(db, prospective, appointment_id)
 
-    result = await db.appointments.update_one(query, {"$set": update_dict})
+    operation = {"$set": update_dict}
+    if receipt_changed and current_user.role != UserRole.PATIENT:
+        old_amount = appointment_deposit_kzt(existing) if had_deposit else 0
+        new_amount = appointment_deposit_kzt(prospective) if has_deposit else 0
+        source = prospective if new_amount > old_amount else existing
+        entry = deposit_report_event(source, old_amount, new_amount, current_user.id, update_dict["updated_at"])
+        if entry:
+            operation["$push"] = {"deposit_report_events": entry}
+    result = await db.appointments.update_one(query, operation)
     if not result.matched_count:
         raise HTTPException(409, "Concurrent appointment receipt assignment; retry edit")
 

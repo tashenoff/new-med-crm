@@ -86,12 +86,16 @@ async def delete_room(
 @rooms_router.get("/{room_id}/schedule", response_model=List[RoomSchedule])
 async def get_room_schedule(
     room_id: str,
+    date: str | None = None,
     current_user: UserInDB = Depends(get_current_active_user)
 ):
     """Get schedule for a specific room"""
     schedules = await db.room_schedules.find(
         {"room_id": room_id, "is_active": True}
     ).sort("day_of_week", 1).to_list(1000)
+    if date:
+        from services.monthly_schedule import effective_room_schedule
+        schedules = await effective_room_schedule(db, room_id, date, schedules)
     return [RoomSchedule(**schedule) for schedule in schedules]
 
 
@@ -138,6 +142,9 @@ async def create_room_schedule(
     if not doctor:
         raise HTTPException(status_code=404, detail="Doctor not found")
     
+    from services.monthly_schedule import ensure_weekly_room_not_conflicting
+    await ensure_weekly_room_not_conflicting(db, room_id, schedule_data.doctor_id, schedule_data.day_of_week,
+                                            schedule_data.start_time, schedule_data.end_time)
     # Check for time conflicts in the same room
     conflicting_schedules = await db.room_schedules.find({
         "room_id": room_id,
@@ -185,8 +192,13 @@ async def update_room_schedule(
         raise HTTPException(status_code=404, detail="Schedule not found")
     
     update_data = {k: v for k, v in schedule_update.dict().items() if v is not None}
+    prospective = {**existing_schedule, **update_data}
+    if prospective.get("is_active", True):
+        from services.monthly_schedule import ensure_weekly_room_not_conflicting
+        await ensure_weekly_room_not_conflicting(db, prospective["room_id"], prospective["doctor_id"],
+            prospective["day_of_week"], prospective["start_time"], prospective["end_time"])
     update_data["updated_at"] = datetime.utcnow()
-    
+
     await db.room_schedules.update_one(
         {"id": schedule_id},
         {"$set": update_data}

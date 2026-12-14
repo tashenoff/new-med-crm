@@ -3,6 +3,7 @@ Treatment plan service - business logic for treatment plan operations
 """
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from fastapi import HTTPException
+from services.consultation_archive import ACTIVE_CONSULTATION_PLAN
 from datetime import datetime
 from typing import List
 import logging
@@ -198,7 +199,7 @@ class TreatmentPlanService:
         if not patient:
             raise HTTPException(status_code=404, detail="Patient not found")
         
-        treatment_plans = await self.db.treatment_plans.find({"patient_id": patient_id}).sort("created_at", -1).to_list(100)
+        treatment_plans = await self.db.treatment_plans.find({"patient_id": patient_id, **ACTIVE_CONSULTATION_PLAN}).sort("created_at", -1).to_list(100)
         
         # Получаем сумму депозитов из записей пациента
         deposit_amount = await self._get_patient_deposit_amount(patient_id) if any(not is_ledger_plan(plan) for plan in treatment_plans) else 0
@@ -330,7 +331,7 @@ class TreatmentPlanService:
         if update_dict:
             update_dict["updated_at"] = datetime.utcnow()
             query = {"id": plan_id, "services": treatment_plan.get("services"),
-                     "accounting_events.0": {"$exists": False}}
+                     "accounting_events.0": {"$exists": False}, **ACTIVE_CONSULTATION_PLAN}
             if {"payment_status", "paid_amount", "payment_date", "services", "total_cost"}.intersection(update_dict):
                 result = await self.persist_payment_update(query, update_dict)
             else:
@@ -351,7 +352,7 @@ class TreatmentPlanService:
         
         # Delete from database
         reject_ledger_writer(treatment_plan)
-        result = await self.db.treatment_plans.delete_one({"id": plan_id, "accounting_events.0": {"$exists": False}})
+        result = await self.db.treatment_plans.delete_one({"id": plan_id, "accounting_events.0": {"$exists": False}, **ACTIVE_CONSULTATION_PLAN})
         if not result.deleted_count:
             raise HTTPException(409, "Concurrent ledger write; plan deletion is locked")
         
@@ -470,7 +471,7 @@ class TreatmentPlanService:
             reject_ledger_writer(plan)
         if "accounting_events" in fields:
             raise HTTPException(409, "Generic writers cannot replace accounting_events")
-        query = {**query, "accounting_events.0": {"$exists": False}}
+        query = {**query, "accounting_events.0": {"$exists": False}, **ACTIVE_CONSULTATION_PLAN}
         result = await self.db.treatment_plans.update_one(query, {"$set": fields})
         if result.matched_count:
             await self.sync_persisted_payment(query["id"])

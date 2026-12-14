@@ -52,7 +52,7 @@ def memory_db(kind="hybrid", value=50, percent=20):
     db.admin_bonus_settings.find_one = AsyncMock(return_value=None)
     db.service_prices.find_one = AsyncMock(side_effect=lambda query: dict(id=query["id"], service_type="regular"))
     db.appointments.find.return_value.sort.return_value.to_list = AsyncMock(return_value=[])
-    db.treatment_plans.find_one = AsyncMock(side_effect=lambda query: deepcopy(document))
+    db.treatment_plans.find_one = AsyncMock(side_effect=lambda query, projection=None: deepcopy(document))
     db.doctors.find_one = AsyncMock(side_effect=lambda query: deepcopy(settings))
 
     async def update(query, changes):
@@ -837,7 +837,7 @@ def test_all_legacy_writers_reject_event_owned_plan(modules, monkeypatch, writer
     sheet_service = object.__new__(modules.sheets.ConsultationService)
     sheet_service.db = db
     sheet_service.collection = Mock()
-    sheet_service.get_consultation_sheet = AsyncMock(return_value=SimpleNamespace(id="sheet", dict=lambda: {"doctor_id": "doctor"}))
+    sheet_service.get_consultation_sheet = AsyncMock(return_value=SimpleNamespace(id="sheet", archived_at=None, dict=lambda: {"doctor_id": "doctor"}))
 
     async def write():
         if writer == "deposit":
@@ -2409,3 +2409,21 @@ def test_ledger_rejects_partial_or_invalid_individual_override(modules, config):
     with pytest.raises(HTTPException) as error:
         modules.ledger.resolve_snapshot(settings, "catalog")
     assert error.value.status_code == 409
+
+
+def test_patient_deposit_method_snapshot_survives_allocation_and_idempotent_retry(modules, monkeypatch):
+    db, saved, ledger = deposit_fixture(modules, monkeypatch)
+    args = ("plan", "appointment", 700, "recorder")
+    method = dict(payment_method_id="terminal", payment_method_name="Терминал")
+    first = asyncio.run(ledger.record_patient_deposit(*args, **method))
+    assert asyncio.run(ledger.record_patient_deposit(*args, **method)) == first
+    assert deposit_totals(modules, saved) == (700, 0)
+    rows = saved["accounting_events"]
+    receipt = next(event for event in rows if event["kind"] == "patient_deposit_received")
+    assert (receipt["payment_method_id"], receipt["payment_method_name"]) == ("terminal", "Терминал")
+    assert sum(event["amount_kzt"] for event in rows if event["kind"] == "service_deposit_allocation") == 700
+    assert all("payment_method_id" not in event for event in rows if event["kind"] == "service_deposit_allocation")
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(ledger.record_patient_deposit(*args, payment_method_id="cash", payment_method_name="Наличные"))
+    assert error.value.status_code == 409
+    assert saved["paid_amount"] == 700

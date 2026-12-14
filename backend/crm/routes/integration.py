@@ -3,6 +3,7 @@ Integration Routes - API маршруты для интеграции CRM с HMS
 """
 
 from fastapi import APIRouter, HTTPException, Depends
+from services.consultation_archive import ACTIVE_CONSULTATION_PLAN
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pydantic import BaseModel
 from typing import Optional
@@ -101,7 +102,7 @@ async def get_client_revenue_from_hms(
         # Получить ВСЕ планы лечения для этого пациента (включая черновики)
         # ✅ ВКЛЮЧАЕМ черновики для консистентности с HMS статистикой
         treatment_plans = await db.treatment_plans.find({
-            "patient_id": crm_client["hms_patient_id"]
+            "patient_id": crm_client["hms_patient_id"], **ACTIVE_CONSULTATION_PLAN
         }).to_list(None)
         
         # Вычисляем суммы из планов лечения
@@ -201,7 +202,7 @@ async def get_hms_revenue_statistics(
     try:
         # Получаем ВСЕ планы лечения из HMS (как в HMS статистике)
         # ✅ ВКЛЮЧАЕМ черновики, чтобы данные совпадали с HMS статистикой
-        treatment_plans = await db.treatment_plans.find({}).to_list(None)
+        treatment_plans = await db.treatment_plans.find(ACTIVE_CONSULTATION_PLAN).to_list(None)
         
         # Вычисляем общую выручку
         total_amount = sum(plan.get("total_cost", 0) or 0 for plan in treatment_plans)
@@ -298,7 +299,7 @@ async def get_sources_revenue_statistics(
             
             # Получаем все планы лечения для этих пациентов
             treatment_plans = await db.treatment_plans.find({
-                "patient_id": {"$in": hms_patient_ids}
+                "patient_id": {"$in": hms_patient_ids}, **ACTIVE_CONSULTATION_PLAN
             }).to_list(None)
             
             # Вычисляем выручку (ТОЛЬКО ОПЛАЧЕННУЮ как просил пользователь)
@@ -464,7 +465,7 @@ async def get_dashboard_statistics(
         
         # ===== СТАТИСТИКА ВЫРУЧКИ ПО МЕСЯЦАМ =====
         # Получаем все планы лечения
-        treatment_plans = await db.treatment_plans.find({}).to_list(None)
+        treatment_plans = await db.treatment_plans.find(ACTIVE_CONSULTATION_PLAN).to_list(None)
         
         # Группируем по месяцам
         monthly_revenue = {}

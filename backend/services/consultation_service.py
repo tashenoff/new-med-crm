@@ -7,6 +7,7 @@ from bson import ObjectId
 from fastapi import HTTPException
 from models.consultation import ConsultationSheet, ConsultationSheetCreate, ConsultationSheetUpdate, ICD10Code
 from database import get_database
+from services.consultation_archive import ACTIVE_CONSULTATION_PLAN
 from services.accounting_ledger_service import assign_ledger_identities, reject_ledger_writer, COMPLETED_PAID_POLICY, AUTO_COMPLETION_POLICY, snapshot_analysis_catalogs
 
 
@@ -120,7 +121,14 @@ class ConsultationService:
         """Получить консультационный лист по ID"""
         sheet_data = await self.collection.find_one({"id": sheet_id})
         if sheet_data:
-            return ConsultationSheet(**sheet_data)
+            archived = await self.db.treatment_plans.find_one({
+                "consultation_sheet_id": sheet_id, "patient_id": sheet_data["patient_id"],
+                "consultation_archived_at": {"$type": "date"},
+            }, {"_id": 0, "consultation_archived_at": 1})
+            values = {**sheet_data}
+            if archived and archived.get("consultation_archived_at") is not None:
+                values["archived_at"] = archived["consultation_archived_at"]
+            return ConsultationSheet(**values)
         return None
     
     async def get_patient_consultation_sheets(self, patient_id: str) -> List[ConsultationSheet]:
@@ -128,8 +136,22 @@ class ConsultationService:
         sheets = []
         cursor = self.collection.find({"patient_id": patient_id}).sort("created_at", -1)
         async for sheet_data in cursor:
-            sheets.append(ConsultationSheet(**sheet_data))
-        return sheets
+            sheets.append(sheet_data)
+        return await self._with_archive_state(sheets)
+
+    async def _with_archive_state(self, sheets):
+        if not sheets:
+            return []
+        archived = {}
+        # One batched read, with an exact (patient, sheet) link and no treatment data.
+        query = {"consultation_sheet_id": {"$in": [sheet["id"] for sheet in sheets]},
+                 "consultation_archived_at": {"$type": "date"}}
+        async for plan in self.db.treatment_plans.find(query,
+                {"_id": 0, "patient_id": 1, "consultation_sheet_id": 1, "consultation_archived_at": 1}):
+            archived[(plan["patient_id"], plan["consultation_sheet_id"])] = plan["consultation_archived_at"]
+        return [ConsultationSheet(**{**sheet, "archived_at":
+                    sheet.get("archived_at") or archived.get((sheet["patient_id"], sheet["id"]))})
+                for sheet in sheets]
     
     async def update_consultation_sheet(
         self, 
@@ -143,6 +165,8 @@ class ConsultationService:
         existing_sheet = await self.get_consultation_sheet(sheet_id)
         if not existing_sheet:
             return None
+        if existing_sheet.archived_at is not None:
+            raise HTTPException(409, "Консультация в архиве.")
         update_data = {k: v for k, v in data.dict().items() if v is not None}
         existing_data = existing_sheet.dict()
         # The UI sends the whole form. Only actual financial/doctor changes
@@ -163,10 +187,12 @@ class ConsultationService:
                 if doctor:
                     update_data["doctor_name"] = doctor.get("full_name", "Неизвестный врач")
             
-            await self.collection.update_one(
-                {"id": sheet_id},
+            result = await self.collection.update_one(
+                {"id": sheet_id, "archived_at": None, "updated_at": existing_sheet.updated_at},
                 {"$set": update_data}
             )
+            if not result.matched_count:
+                raise HTTPException(409, "Консультация изменилась. Обновите карточку.")
             
             # Если обновлены услуги, обновить план лечения
             if "treatment_services" in update_data and update_data["treatment_services"]:
@@ -185,7 +211,7 @@ class ConsultationService:
         linked_plan = await self.db.treatment_plans.find_one({"consultation_sheet_id": sheet_id})
         if linked_plan:
             reject_ledger_writer(linked_plan)
-        result = await self.collection.delete_one({"id": sheet_id})
+        result = await self.collection.delete_one({"id": sheet_id, "archived_at": None})
         return result.deleted_count > 0
     
     async def _create_treatment_plan_from_consultation(
@@ -385,7 +411,7 @@ class ConsultationService:
             assign_ledger_identities(services)
             result = await self.db.treatment_plans.update_one(
                 {"id": existing_plan["id"], "services": existing_plan.get("services"),
-                 "accounting_events.0": {"$exists": False},
+                 "accounting_events.0": {"$exists": False}, **ACTIVE_CONSULTATION_PLAN,
                  "updated_at": existing_plan.get("updated_at")},
                 {"$set": {
                     "services": services,

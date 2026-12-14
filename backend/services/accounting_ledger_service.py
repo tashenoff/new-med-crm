@@ -31,7 +31,11 @@ def doctorless_analysis(target):
         target.get("service_catalog_snapshot"), target.get("service_id"))
 
 
+from services.consultation_archive import ACTIVE_CONSULTATION_PLAN, require_unarchived
+
+
 def reject_ledger_writer(document):
+    require_unarchived(document)
     if document.get("accounting_events"):
         raise HTTPException(409, "This plan has accounting events; use ledger commands. Generic payment, completion, sheet edits and deletion are locked.")
 
@@ -200,7 +204,7 @@ def canonical_request(plan_id, row_id, kind, body, occurrence_id):
         if kind == "service_deposit_allocation":
             allowed |= {"completion_occurrence_id"}
     elif kind == "patient_deposit_received":
-        allowed |= {"amount_kzt", "appointment_id"}
+        allowed |= {"amount_kzt", "appointment_id", "payment_method_id", "payment_method_name"}
     elif kind != "service_completion":
         raise HTTPException(422, "Unsupported ordinary-service event kind")
     if set(body) - allowed:
@@ -239,6 +243,11 @@ def canonical_request(plan_id, row_id, kind, body, occurrence_id):
         if not amount or not isinstance(body.get("appointment_id"), str) or not body["appointment_id"] or row_id is not None:
             raise HTTPException(422, "Patient deposit requires appointment identity and positive amount")
         canonical.update(amount_kzt=format(amount, ".2f"), appointment_id=body["appointment_id"])
+        method_fields = ("payment_method_id", "payment_method_name")
+        if any(field in body for field in method_fields):
+            if not all(isinstance(body.get(field), str) and body[field].strip() for field in method_fields):
+                raise HTTPException(422, "Patient deposit payment method must have both ID and name")
+            canonical.update({field: body[field].strip() for field in method_fields})
     elif kind in ("service_advance_allocation", "service_deposit_allocation"):
         amount = money(body.get("amount_kzt"), "amount_kzt")
         discount = money(body.get("discount_amount_kzt", 0), "discount_amount_kzt")
@@ -378,7 +387,7 @@ def patient_deposit_balance(events, plan_id):
                     raise ValueError
             if utc_datetime(event["occurred_at"]) != utc_datetime(event["recorded_at"]):
                 raise ValueError
-            fields = ("operation_id", "amount_kzt", "appointment_id") if kind == "patient_deposit_received" else (
+            fields = ("operation_id", "amount_kzt", "appointment_id", "payment_method_id", "payment_method_name") if kind == "patient_deposit_received" else (
                 "operation_id", "amount_kzt", "discount_amount_kzt", "payment_source", "component_id", "session_id", "completion_occurrence_id")
             body = {field: event[field] for field in fields if field in event}
             if kind == "patient_deposit_received":
@@ -608,14 +617,18 @@ class AccountingLedgerService:
                 parent["paid_from_deposit"] = float(sum((money(child.get("paid_from_deposit", 0), "paid_from_deposit") for child in children), Decimal("0")))
         return appended, rows, Decimal(remaining) / 100
 
-    async def record_patient_deposit(self, plan_id, appointment_id, amount, recorded_by):
+    async def record_patient_deposit(self, plan_id, appointment_id, amount, recorded_by, *,
+                                     payment_method_id=None, payment_method_name=None):
         operation_id = str(uuid5(NAMESPACE_URL, f"patient-deposit:{plan_id}:{appointment_id}"))
         body = dict(operation_id=operation_id, appointment_id=appointment_id, amount_kzt=amount)
+        if payment_method_id is not None or payment_method_name is not None:
+            body.update(payment_method_id=payment_method_id, payment_method_name=payment_method_name)
         _, digest, canonical = canonical_request(plan_id, None, "patient_deposit_received", body, None)
         for _ in range(5):
             plan = await self.db.treatment_plans.find_one({"id": plan_id})
             if not plan:
                 raise HTTPException(404, "Treatment plan not found")
+            require_unarchived(plan)
             events = plan.get("accounting_events", [])
             balance = patient_deposit_balance(events, plan_id)
             previous = next((event for event in events if event.get("operation_id") == operation_id), None)
@@ -631,7 +644,10 @@ class AccountingLedgerService:
                          amount_kzt=float(Decimal(canonical["amount_kzt"])), currency="KZT", recorded_by=recorded_by,
                          occurred_at=now, recorded_at=now, compensation_amount_kzt=0,
                          allocation_policy="plan_equal_share_v1")
-            query = {"id": plan_id, "accounting_events.operation_id": {"$ne": operation_id}}
+            for field in ("payment_method_id", "payment_method_name"):
+                if field in canonical:
+                    event[field] = canonical[field]
+            query = {"id": plan_id, **ACTIVE_CONSULTATION_PLAN, "accounting_events.operation_id": {"$ne": operation_id}}
             for key in ("accounting_events", "services", "updated_at", "paid_amount", "deposit_amount", "deposit_balance", "extra_deposit", "assigned_doctor_id"):
                 query[key] = plan.get(key)
             allocations, rows, remaining = await self.plan_deposit_allocations(plan, events,
@@ -658,6 +674,7 @@ class AccountingLedgerService:
             plan = await self.db.treatment_plans.find_one({"id": plan_id})
             if not plan:
                 raise HTTPException(404, "Treatment plan not found")
+            require_unarchived(plan)
             row_id = stable_row(plan, service_id, body.get("service_row_id"))
             rows = deepcopy(plan["services"])
             row = next(row for row in rows if row["service_row_id"] == row_id)
@@ -789,7 +806,7 @@ class AccountingLedgerService:
                 if base_event_kind(event.get("kind", "")) in ("service_receipt", "service_advance_allocation", "service_deposit_allocation")), Decimal("0")) + cash),
                 deposit_balance=float(balance), updated_at=now,
                 payment_status="paid" if all(row.get("payment_status") == "paid" for row in rows) else "partially_paid")
-            query = {"id": plan_id}
+            query = {"id": plan_id, **ACTIVE_CONSULTATION_PLAN}
             for key in ("services", "accounting_events", "paid_amount", "updated_at", "assigned_doctor_id", "deposit_balance", "deposit_amount", "extra_deposit"):
                 query[key] = plan.get(key)
             pushed = await self._payment_append(plan, fields, appended, recorded_by, operation_id)
@@ -826,6 +843,7 @@ class AccountingLedgerService:
             plan = await self.db.treatment_plans.find_one({"id": plan_id})
             if not plan:
                 raise HTTPException(404, "Treatment plan not found")
+            require_unarchived(plan)
             row_id = stable_row(plan, service_id, row_id)
             operation_id, request_hash, canonical = canonical_request(
                 plan_id, row_id, "session_completion", command, session_id)
@@ -873,7 +891,7 @@ class AccountingLedgerService:
             row["quantity_completed"] = sum(entry.get("kind") == "session_completion" and entry.get("service_row_id") == row_id for entry in events) + 1
             row["status"] = "completed" if row["quantity_completed"] == len(row["sessions"]) else "in_progress"
             fields = dict(services=rows, updated_at=now, **execution_projection(rows, events + [event]))
-            query = {"id": plan_id, "accounting_events.operation_id": {"$ne": operation_id}}
+            query = {"id": plan_id, **ACTIVE_CONSULTATION_PLAN, "accounting_events.operation_id": {"$ne": operation_id}}
             for key in ("services", "accounting_events", "paid_amount", "payment_status", "updated_at", "assigned_doctor_id",
                         "deposit_amount", "deposit_balance", "extra_deposit"):
                 query[key] = plan.get(key)
@@ -896,6 +914,7 @@ class AccountingLedgerService:
             plan = await self.db.treatment_plans.find_one({"id": plan_id})
             if not plan:
                 raise HTTPException(404, "Treatment plan not found")
+            require_unarchived(plan)
             row_id = stable_row(plan, service_id, row_id)
             operation_id, request_hash, canonical = canonical_request(
                 plan_id, row_id, kind, command, None)
@@ -984,7 +1003,7 @@ class AccountingLedgerService:
                 payment_status="paid" if all(entry.get("payment_status") == "paid" for entry in rows) else "partially_paid")
             if kind == "session_deposit_allocation":
                 fields["deposit_balance"] = float(deposit_balance - amount)
-            query = {"id": plan_id, "accounting_events.operation_id": {"$ne": operation_id}}
+            query = {"id": plan_id, **ACTIVE_CONSULTATION_PLAN, "accounting_events.operation_id": {"$ne": operation_id}}
             for key in ("services", "accounting_events", "paid_amount", "payment_status", "updated_at", "assigned_doctor_id",
                         "deposit_amount", "deposit_balance", "extra_deposit"):
                 query[key] = plan.get(key)
@@ -1005,6 +1024,7 @@ class AccountingLedgerService:
             plan = await self.db.treatment_plans.find_one({"id": plan_id})
             if not plan:
                 raise HTTPException(404, "Treatment plan not found")
+            require_unarchived(plan)
             events = plan.get("accounting_events", [])
             balance = advance_balance(events, plan_id)
             patient_deposit_balance(events, plan_id)
@@ -1024,7 +1044,7 @@ class AccountingLedgerService:
                 if field in canonical:
                     event[field] = canonical[field]
             fields = dict(advance_balance_kzt=float(balance + amount), updated_at=now)
-            query = {"id": plan_id, "accounting_events.operation_id": {"$ne": operation_id}}
+            query = {"id": plan_id, **ACTIVE_CONSULTATION_PLAN, "accounting_events.operation_id": {"$ne": operation_id}}
             for key in ("services", "accounting_events", "paid_amount", "payment_status", "updated_at",
                         "deposit_amount", "deposit_balance", "extra_deposit"):
                 query[key] = plan.get(key)
@@ -1061,6 +1081,7 @@ class AccountingLedgerService:
             plan = await self.db.treatment_plans.find_one({"id": plan_id})
             if not plan:
                 raise HTTPException(404, "Treatment plan not found")
+            require_unarchived(plan)
             if "accounting_events" in plan and not isinstance(plan["accounting_events"], list):
                 raise HTTPException(409, "Invalid accounting_events storage; an append-only array is required")
             events = plan.get("accounting_events") or []
@@ -1188,7 +1209,7 @@ class AccountingLedgerService:
                 event["occurrence_id"] = occurrence_id
                 fields.update(execution_projection(rows, events + [event]))
             fields.update(services=rows, updated_at=now)
-            query = {"id": plan_id, "accounting_events.operation_id": {"$ne": operation_id}}
+            query = {"id": plan_id, **ACTIVE_CONSULTATION_PLAN, "accounting_events.operation_id": {"$ne": operation_id}}
             for key in ("services", "accounting_events", "paid_amount", "payment_status", "updated_at", "assigned_doctor_id",
                         "deposit_amount", "deposit_balance", "extra_deposit"):
                 query[key] = plan.get(key)

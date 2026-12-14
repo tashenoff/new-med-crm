@@ -305,7 +305,10 @@ class DoctorService:
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
         
-        # Get doctors with schedules for this day
+        from services.monthly_schedule import effective_doctor_schedule
+        monthly = await self.db.doctor_monthly_schedules.find_one({"_id": appointment_date[:7]}) or {}
+        monthly_ids = [plan["doctor_id"] for plan in monthly.get("plans", [])]
+        # Include doctors whose first schedule is a date-specific monthly plan.
         pipeline = [
             {"$match": {"is_active": True}},
             {
@@ -318,12 +321,10 @@ class DoctorService:
             },
             {
                 "$match": {
-                    "schedule": {
-                        "$elemMatch": {
-                            "day_of_week": day_of_week,
-                            "is_active": True
-                        }
-                    }
+                    "$or": [
+                        {"id": {"$in": monthly_ids}},
+                        {"schedule": {"$elemMatch": {"day_of_week": day_of_week, "is_active": True}}},
+                    ]
                 }
             }
         ]
@@ -333,7 +334,12 @@ class DoctorService:
         
         for doctor in doctors:
             # Filter schedule for the requested day
-            day_schedules = [s for s in doctor["schedule"] if s["day_of_week"] == day_of_week and s["is_active"]]
+            if doctor["id"] in monthly_ids:
+                day_schedules = await effective_doctor_schedule(self.db, doctor["id"], appointment_date, monthly)
+            else:
+                day_schedules = [s for s in doctor["schedule"] if s["day_of_week"] == day_of_week and s["is_active"]]
+            if not day_schedules:
+                continue
             
             if appointment_time:
                 # Check if appointment time is within working hours
@@ -343,7 +349,7 @@ class DoctorService:
                     for schedule in day_schedules:
                         start_time_obj = datetime.strptime(schedule["start_time"], "%H:%M").time()
                         end_time_obj = datetime.strptime(schedule["end_time"], "%H:%M").time()
-                        if start_time_obj <= appointment_time_obj <= end_time_obj:
+                        if start_time_obj <= appointment_time_obj < end_time_obj:
                             time_available = True
                             break
                 except ValueError:

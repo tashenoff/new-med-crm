@@ -52,6 +52,8 @@ def test_first_touch_scheduling_keeps_patient_link_and_contacted_status(monkeypa
     notifications = AsyncMock()
     monkeypatch.setattr(NotificationSender, "send_appointment_created_notification", notifications)
     db = MagicMock()
+    db.doctor_monthly_schedules.find_one = AsyncMock(return_value=None)
+    db.doctor_schedules.find.return_value.sort.return_value = db.doctor_schedules.find.return_value
     db.__getitem__.side_effect = lambda name: getattr(db, name)
     db.patients.find_one = AsyncMock(return_value={"id": "patient-a"})
     db.patients.insert_one = AsyncMock()
@@ -93,6 +95,8 @@ def test_crm_and_whatsapp_booking_use_next_free_time_in_storage_response_and_not
     notifications = AsyncMock()
     monkeypatch.setattr(NotificationSender, 'send_appointment_created_notification', notifications)
     db = MagicMock()
+    db.doctor_monthly_schedules.find_one = AsyncMock(return_value=None)
+    db.doctor_schedules.find.return_value.sort.return_value = db.doctor_schedules.find.return_value
     db.__getitem__.side_effect = lambda name: getattr(db, name)
     db.patients.find_one = AsyncMock(return_value={'id': 'patient-a'})
     db.appointments.find.return_value.to_list = AsyncMock(return_value=[{
@@ -105,7 +109,7 @@ def test_crm_and_whatsapp_booking_use_next_free_time_in_storage_response_and_not
     result = asyncio.run(routes.schedule_appointment_from_lead('first', {
         'appointment_date': '2026-10-08', 'appointment_time': '10:00', 'end_time': '10:30',
         'doctor_id': 'doctor-a', 'notes': notes, 'deposit': 2000, 'deposit_type': 'fixed',
-    }, db))
+    }, db, SimpleNamespace(id="registrar")))
     appointment = db.appointments.insert_one.call_args.args[0]
     assert appointment['appointment_time'] == result['appointment_time'] == '10:30'
     assert appointment['end_time'] == result['end_time'] == '11:00'
@@ -121,6 +125,8 @@ def test_full_day_crm_booking_does_not_create_patient_or_change_lead(monkeypatch
     service = SimpleNamespace(get_lead_by_id=AsyncMock(return_value=lead), update_lead_status=AsyncMock())
     monkeypatch.setattr(routes, 'LeadService', lambda db: service)
     db = MagicMock()
+    db.doctor_monthly_schedules.find_one = AsyncMock(return_value=None)
+    db.doctor_schedules.find.return_value.sort.return_value = db.doctor_schedules.find.return_value
     db.appointments.find.return_value.to_list = AsyncMock(return_value=[{
         'appointment_time': '08:00', 'end_time': '18:00'}])
     db.doctor_schedules.find.return_value.to_list = AsyncMock(return_value=[{'start_time': '08:00', 'end_time': '18:00'}])
@@ -158,6 +164,8 @@ def test_scheduling_keeps_selected_appointment_source_without_changing_history(m
     notifications = AsyncMock()
     monkeypatch.setattr(NotificationSender, "send_appointment_created_notification", notifications)
     db = MagicMock()
+    db.doctor_monthly_schedules.find_one = AsyncMock(return_value=None)
+    db.doctor_schedules.find.return_value.sort.return_value = db.doctor_schedules.find.return_value
     db.__getitem__.side_effect = lambda name: getattr(db, name)
     db.patients.find_one = AsyncMock(return_value={"id": "patient-a", "source_id": "2gis", "source": "phone"})
     db.patients.insert_one = AsyncMock()

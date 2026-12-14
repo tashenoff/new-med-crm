@@ -12,6 +12,9 @@ from services.service_report_amounts import service_report_amounts
 from test_accounting_ledger import modules
 
 
+MANAGER = SimpleNamespace(id="report-manager", role="super_admin", is_active=True, permissions=[])
+
+
 def plan():
     return dict(id="plan", patient_id="patient", total_cost=20000, paid_amount=10000,
         services=[dict(service_name="A", total_price=10000, price_per_unit=10000, quantity_total=1,
@@ -87,15 +90,15 @@ def test_summary_details_and_category_filter_use_same_allocations(modules, monke
     db.treatment_plans.find.return_value.to_list = AsyncMock(return_value=[data])
     db.patients.find_one = AsyncMock(return_value=dict(full_name="Test patient"))
     monkeypatch.setattr(routes, "db", db)
-    summary = asyncio.run(routes.get_services_report(year=2026, month=10, categories=None, doctor_ids=None))
+    summary = asyncio.run(routes.get_services_report(year=2026, month=10, categories=None, doctor_ids=None, current_user=MANAGER))
     assert summary["totals"]["total_paid"] == 10000
     assert summary["totals"]["total_outstanding"] == 10000
     query = db.treatment_plans.find.call_args.args[0]
     assert query["created_at"] == {"$gte": datetime(2026, 10, 1), "$lt": datetime(2026, 11, 1)}
-    detail = asyncio.run(routes.get_service_detail_report("A", year=2026, month=10))
+    detail = asyncio.run(routes.get_service_detail_report("A", year=2026, month=10, current_user=MANAGER))
     assert detail["totals"]["total_paid"] == 10000
     assert detail["totals"]["total_expected"] == 10000
-    filtered = asyncio.run(routes.get_services_report(year=2026, month=10, categories="Other", doctor_ids=None))
+    filtered = asyncio.run(routes.get_services_report(year=2026, month=10, categories="Other", doctor_ids=None, current_user=MANAGER))
     assert filtered["totals"]["total_paid"] == 0
     assert filtered["totals"]["total_expected"] == 10000
 
@@ -106,8 +109,8 @@ def test_month_boundaries_in_both_reports(modules, monkeypatch, month, end):
     db = Mock()
     db.treatment_plans.find.return_value.to_list = AsyncMock(return_value=[])
     monkeypatch.setattr(routes, "db", db)
-    for call in (routes.get_services_report(year=2026, month=month),
-                 routes.get_service_detail_report("A", year=2026, month=month)):
+    for call in (routes.get_services_report(year=2026, month=month, current_user=MANAGER),
+                 routes.get_service_detail_report("A", year=2026, month=month, current_user=MANAGER)):
         asyncio.run(call)
         query = db.treatment_plans.find.call_args.args[0]
         assert query["created_at"] == {"$gte": datetime(2026, month, 1), "$lt": end}

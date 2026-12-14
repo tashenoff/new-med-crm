@@ -36,7 +36,8 @@ class Appointment(AttributionDimensions):
     price: Optional[float] = None  # Price of the appointment
     deposit_type: Optional[str] = None  # 'percent' или 'fixed'
     deposit: Optional[float] = None  # Deposit amount (предоплата/депозит) - процент или сумма
-    payment_type_id: Optional[str] = None  # ID типа оплаты
+    payment_type_id: Optional[str] = None  # Способ оплаты депозита из справочника
+    payment_type_name: Optional[str] = None  # Сохранённое название при внесении
     source: Optional[str] = None  # Тип источника (канал привлечения)
     source_id: Optional[str] = None  # ID источника из CRM
     status: AppointmentStatus = AppointmentStatus.UNCONFIRMED
