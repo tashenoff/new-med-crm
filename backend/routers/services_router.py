@@ -5,7 +5,7 @@ Uses ServicePriceService for business logic
 from fastapi import APIRouter, HTTPException, Depends, status, Query, Response
 from services.consultation_archive import ACTIVE_CONSULTATION_PLAN
 from typing import List, Optional
-from datetime import datetime
+from datetime import date, datetime
 
 # Import service models
 from models.services import (
@@ -20,7 +20,7 @@ from models.services import (
 from models.auth import UserInDB, UserRole
 from routers.auth import get_current_active_user, require_role
 from database import db, get_database
-from services.service_report_operations import check_summary_scope, load_report, report_scope
+from services.service_report_operations import CLINIC_TZ, check_summary_scope, load_report, report_scope
 
 # Import service
 from services.service_price_service import ServicePriceService
@@ -192,8 +192,9 @@ async def initialize_default_services(
 @services_api_router.get("/reports/services-report/operations")
 async def get_service_payment_operations(
     response: Response,
-    year: int = Query(ge=1970, le=9998),
+    year: Optional[int] = Query(None, ge=1970, le=9998),
     month: Optional[int] = Query(None, ge=1, le=12),
+    day: Optional[date] = Query(None),
     payment_method: Optional[str] = Query(None, max_length=260),
     employee_id: Optional[str] = Query(None, max_length=160),
     page: int = Query(1, ge=1, le=1000),
@@ -203,8 +204,16 @@ async def get_service_payment_operations(
 ):
     scope = report_scope(current_user)
     response.headers['Cache-Control'] = 'private, no-store'
+    if day is not None:
+        if year is not None or month is not None:
+            raise HTTPException(422, "Выберите день либо месяц/год.")
+        if day.year < 1970 or day > datetime.now(CLINIC_TZ).date():
+            raise HTTPException(422, "Выберите сегодня или прошедшую дату.")
+        year, month = day.year, day.month
+    elif year is None:
+        raise HTTPException(422, "Укажите дату или год.")
     return await load_report(report_db, scope=scope, user_id=current_user.id, year=year,
-        month=month, method_id=payment_method, actor_id=employee_id, page=page, page_size=page_size)
+        month=month, day=day, method_id=payment_method, actor_id=employee_id, page=page, page_size=page_size)
 
 
 @services_api_router.get("/reports/services-report")

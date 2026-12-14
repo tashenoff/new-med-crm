@@ -1,7 +1,7 @@
 """Recorded payments for the clinic's UI. Not an accounting-balance projection."""
 import os
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import InvalidOperation
 from zoneinfo import ZoneInfo
 
@@ -46,7 +46,10 @@ def deposit_report_event(appointment, old_amount, new_amount, actor_id, now):
     }
 
 
-def period_bounds(year, month):
+def period_bounds(year, month, day=None):
+    if day is not None:
+        start = datetime(day.year, day.month, day.day, tzinfo=CLINIC_TZ)
+        return {"$gte": start.astimezone(timezone.utc), "$lt": (start + timedelta(days=1)).astimezone(timezone.utc)}
     start = datetime(year, month or 1, 1, tzinfo=CLINIC_TZ)
     end = datetime(year + (month is None or month == 12), 1 if month in (None, 12) else month + 1,
                    1, tzinfo=CLINIC_TZ)
@@ -102,11 +105,39 @@ def service_name(plan, event):
     return None
 
 
-async def load_report(db, *, scope, user_id, year, month, method_id, actor_id, page, page_size):
+def is_incoming(row):
+    return row["kind"] not in ("historical_deposit", "deposit_correction") and row["_cents"] > 0
+
+
+def incoming_for_day(rows, methods):
+    groups = {}
+    excluded = {}
+    for row in rows:
+        token, kind, amount = row["_method_token"], row["kind"], row["_cents"]
+        if not is_incoming(row):
+            reason = kind if kind in ("historical_deposit", "deposit_correction") else "unverified_negative"
+            entry = excluded.setdefault(reason, {"kind": reason, "count": 0, "amount_minor": 0})
+            entry["amount_minor"] += amount
+            entry["count"] += 1
+            continue
+        method_name = methods[token]
+        entry = groups.setdefault(token, {"id": token, "name": method_name,
+                                           "received_minor": 0, "count": 0})
+        entry["received_minor"] += amount
+        entry["count"] += 1
+    return {
+        "methods": sorted(groups.values(), key=lambda group: group["name"].casefold()),
+        "excluded": sorted(excluded.values(), key=lambda entry: entry["kind"]),
+        "received_minor": sum(group["received_minor"] for group in groups.values()),
+        "count": sum(group["count"] for group in groups.values()),
+    }
+
+
+async def load_report(db, *, scope, user_id, year, month, method_id, actor_id, page, page_size, day=None):
     if scope != "all" and actor_id is not None and actor_id != user_id:
         raise HTTPException(403, "Доступны только свои платежи")
     actor = user_id if scope == "mine" else None
-    period = period_bounds(year, month)
+    period = period_bounds(year, month, day)
     owner = {"recorded_by": actor} if actor else {}
     kinds = [kind for kind in CASH_EVENTS if not actor or kind != "patient_deposit_received"]
     plan_rows = await read_limit(db.treatment_plans.aggregate(event_pipeline(
@@ -171,6 +202,14 @@ async def load_report(db, *, scope, user_id, year, month, method_id, actor_id, p
     if authors:
         names = {user["id"]: user.get("full_name") or user.get("login") for user in await read_limit(db.users.find(
             {"id": {"$in": sorted(authors)}}, {"_id": 0, "id": 1, "full_name": 1, "login": 1}))}
+    if day is not None and scope == "all":
+        # A manager can select an active receptionist even on a zero-payment day.
+        staff_rows = await read_limit(db.users.find(
+            {"is_active": True, "role": {"$in": ["administrator", "admin", "super_admin"]}},
+            {"_id": 0, "id": 1, "full_name": 1, "login": 1}))
+        for user in staff_rows:
+            if user.get("id"):
+                names.setdefault(user["id"], user.get("full_name") or user.get("login"))
     selected = []
     for row in rows:
         owner_id, key, legacy, name = (row.pop(field) for field in
@@ -196,6 +235,13 @@ async def load_report(db, *, scope, user_id, year, month, method_id, actor_id, p
         methods.setdefault(row["_method_token"], row["payment_method"])
     if method_id and method_id not in methods:
         raise HTTPException(422, "Неизвестный способ оплаты")
+    daily = incoming_for_day(selected, methods) if day is not None else None
+    if daily is not None and scope == "all" and (actor_id or method_id):
+        clinic = incoming_for_day(rows, methods)
+        daily["clinic_received_minor"] = clinic["received_minor"]
+        daily["clinic_count"] = clinic["count"]
+    if day is not None:
+        selected = [row for row in selected if is_incoming(row)]
     selected.sort(key=lambda row: row["_sort"], reverse=True)
     total = sum(row["_cents"] for row in selected)
     items = selected[(page - 1) * page_size:page * page_size]
@@ -205,6 +251,7 @@ async def load_report(db, *, scope, user_id, year, month, method_id, actor_id, p
         row.pop("_sort")
     return {
         "scope": scope, "items": items, "count": len(selected), "total": total / 100, "page": page,
+        **({"day": day.isoformat(), "daily": daily} if day is not None else {}),
         "payment_methods": [{"id": key, "name": label} for key, label in
                             sorted(methods.items(), key=lambda entry: entry[1].casefold())],
         "employees": [{"id": key, "name": label} for key, label in
