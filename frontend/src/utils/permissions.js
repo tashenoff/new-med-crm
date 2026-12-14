@@ -71,11 +71,13 @@ export function requiredForPath(path) {
   };
   return map[key] ? [map[key]] : null;
 }
+export const canViewServiceSummary = user => ['admin', 'super_admin'].includes(user?.role) &&
+  hasPermission(user, 'statistics_view') && hasPermission(user, 'finance_view');
+
 export const serviceReportScope = user => {
-  if (['admin', 'super_admin'].includes(user?.role) &&
-      hasPermission(user, 'statistics_view') && hasPermission(user, 'finance_view')) return 'all';
+  if (user?.role === 'super_admin' && canViewServiceSummary(user)) return 'all';
   if (['administrator', 'admin', 'super_admin'].includes(user?.role) &&
-      hasPermission(user, 'patients_view')) return 'mine';
+      (hasPermission(user, 'patients_view') || canViewServiceSummary(user))) return 'mine';
   return null;
 };
 export const canOpenPath = (user, path) => {

@@ -4,7 +4,7 @@ import { API_BASE_URL } from '../../api/config';
 import ServiceDetailModal from '../modals/ServiceDetailModal';
 
 import ServicePaymentOperations from './ServicePaymentOperations';
-import { serviceReportScope } from '../../utils/permissions';
+import { canViewServiceSummary, serviceReportScope } from '../../utils/permissions';
 
 const ServicesSummary = () => {
   const [data, setData] = useState(null);
@@ -491,13 +491,13 @@ const ServicesSummary = () => {
   );
 };
 
-function ServicesReportContent({ scope }) {
+function ServicesReportContent({ scope, canViewSummary }) {
   const [showSummary, setShowSummary] = useState(false);
   if (!scope) return <p role="alert">Нет доступа к отчёту по оплатам.</p>;
   return (
     <section className="space-y-4">
       <h1 className="text-2xl font-semibold text-curai-ink">Отчёт по оказанным услугам</h1>
-      {scope === 'all' && (
+      {canViewSummary && (
         <div className="flex flex-wrap gap-2" aria-label="Вид отчёта">
           {[false, true].map(summary => (
             <button key={String(summary)} type="button" aria-pressed={showSummary === summary}
@@ -509,12 +509,12 @@ function ServicesReportContent({ scope }) {
           ))}
         </div>
       )}
-      {scope === 'all' && showSummary ? <ServicesSummary /> : <ServicePaymentOperations scope={scope} />}
+      {canViewSummary && showSummary ? <ServicesSummary /> : <ServicePaymentOperations scope={scope} />}
     </section>
   );
 }
 
 export default function ServicesReport({ user }) {
   const scope = serviceReportScope(user);
-  return <ServicesReportContent key={user?.id + ':' + scope} scope={scope} />;
+  return <ServicesReportContent key={user?.id + ':' + scope} scope={scope} canViewSummary={canViewServiceSummary(user)} />;
 }

@@ -140,7 +140,7 @@ export default function ServicePaymentOperations({ scope }) {
         </label>
         <div className="min-w-[165px] text-sm">
           <div className="flex items-baseline justify-between gap-2">
-            <label htmlFor={dayId}>Дата по Астане</label>
+            <label htmlFor={dayId}>Дата</label>
             <button type="button" className="text-xs text-curai-blue hover:underline"
               onClick={() => selectDay(day ? '' : today)}>
               {day ? 'Убрать день' : 'Сегодня'}
@@ -169,7 +169,7 @@ export default function ServicePaymentOperations({ scope }) {
 
       <p className="text-sm text-curai-muted">
         {scope === 'all' ? 'Операции клиники.' : 'Только операции, проведённые под вашим логином.'}{' '}
-        Период по дате платежа, время Астаны. Зачёт уже внесённого депозита не считается повторной оплатой.
+        Период по дате платежа. Зачёт уже внесённого депозита не считается повторной оплатой.
       </p>
       {!currentResponse && <p role="status" className="py-4">Загрузка операций…</p>}
       {currentResponse?.error && <p role="alert" className="text-curai-negative">{currentResponse.error}</p>}
