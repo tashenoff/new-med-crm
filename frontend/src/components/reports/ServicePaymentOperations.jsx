@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { API_BASE_URL } from '../../api/config';
 
 const clinicTZ = 'Asia/Almaty';
@@ -20,12 +20,43 @@ const control = 'block w-full rounded-md border border-curai-control bg-curai-su
 const cell = 'px-2 py-3 sm:px-4';
 const pageSize = 50;
 
+const dayFormatter = new Intl.DateTimeFormat('en', {
+  year: 'numeric', month: '2-digit', day: '2-digit', timeZone: clinicTZ,
+});
+
+function DailyTotals({ totals }) {
+  return (
+    <section className="space-y-1.5 text-sm" aria-label="Итоги поступлений">
+      <p className="font-medium">
+        Платежей: {totals.count}. Принято за день: {money.format(totals.received_minor / 100)}
+      </p>
+      {totals.methods.length > 0 && (
+        <ul className="flex flex-wrap gap-x-5 gap-y-1" aria-label="По способам оплаты">
+          {totals.methods.map(method => (
+            <li key={method.id}>{method.name}: <strong>{money.format(method.received_minor / 100)}</strong></li>
+          ))}
+        </ul>
+      )}
+      {typeof totals.clinic_received_minor === 'number' && (
+        <p>По всей клинике: <strong>{money.format(totals.clinic_received_minor / 100)}</strong></p>
+      )}
+      {totals.excluded.length > 0 && (
+        <p className="text-xs text-curai-muted">
+          Корректировки депозита и старые зачёты без даты приёма денег в поступления не входят.
+        </p>
+      )}
+    </section>
+  );
+}
+
 export default function ServicePaymentOperations({ scope }) {
-  const current = Object.fromEntries(new Intl.DateTimeFormat('en', {
-    year: 'numeric', month: 'numeric', timeZone: clinicTZ,
-  }).formatToParts(new Date()).map(part => [part.type, part.value]));
+  const current = Object.fromEntries(dayFormatter.formatToParts(new Date()).map(part => [part.type, part.value]));
+  const today = [current.year, current.month, current.day].join('-');
+  const dayId = useId();
+  const [day, setDay] = useState('');
+  const dailyMode = Boolean(day);
   const [year, setYear] = useState(current.year);
-  const [month, setMonth] = useState(current.month);
+  const [month, setMonth] = useState(String(Number(current.month)));
   const [paymentMethod, setPaymentMethod] = useState('');
   const [employee, setEmployee] = useState('');
   const [page, setPage] = useState(1);
@@ -33,8 +64,13 @@ export default function ServicePaymentOperations({ scope }) {
   const [response, setResponse] = useState(null);
   const [lookups, setLookups] = useState({ methods: [], employees: [] });
 
-  const params = new URLSearchParams({ year, page, page_size: pageSize });
-  if (month) params.set('month', month);
+  const params = new URLSearchParams({ page, page_size: pageSize });
+  if (dailyMode) {
+    if (day) params.set('day', day);
+  } else {
+    params.set('year', year);
+    if (month) params.set('month', month);
+  }
   if (paymentMethod) params.set('payment_method', paymentMethod);
   if (scope === 'all' && employee) params.set('employee_id', employee);
   const query = params.toString();
@@ -69,9 +105,21 @@ export default function ServicePaymentOperations({ scope }) {
     setValue(event.target.value);
     setPage(1);
     if (resetOptions) {
+      setDay('');
       setEmployee('');
       setPaymentMethod('');
     }
+  };
+
+  const selectDay = value => {
+    setDay(value);
+    if (value) {
+      setYear(value.slice(0, 4));
+      setMonth(String(Number(value.slice(5, 7))));
+    }
+    setPage(1);
+    setEmployee('');
+    setPaymentMethod('');
   };
 
   return (
@@ -90,6 +138,17 @@ export default function ServicePaymentOperations({ scope }) {
             {months.map((value, index) => <option key={value} value={index + 1}>{value}</option>)}
           </select>
         </label>
+        <div className="min-w-[165px] text-sm">
+          <div className="flex items-baseline justify-between gap-2">
+            <label htmlFor={dayId}>Дата по Астане</label>
+            <button type="button" className="text-xs text-curai-blue hover:underline"
+              onClick={() => selectDay(day ? '' : today)}>
+              {day ? 'Убрать день' : 'Сегодня'}
+            </button>
+          </div>
+          <input id={dayId} type="date" className={control} value={day} max={today} min="1970-01-01"
+            onChange={event => selectDay(event.target.value)} />
+        </div>
         <label className="min-w-[180px] text-sm">Способ оплаты
           <select className={control} value={paymentMethod} onChange={change(setPaymentMethod)}>
             <option value="">Все способы</option>
@@ -116,9 +175,11 @@ export default function ServicePaymentOperations({ scope }) {
       {currentResponse?.error && <p role="alert" className="text-curai-negative">{currentResponse.error}</p>}
       {data && (
         <>
-          <p className="font-medium">
-            Операций: {data.count}. Сумма за выбранный период: {money.format(data.total)}
-          </p>
+          {dailyMode && data.daily ? <DailyTotals totals={data.daily} /> : (
+            <p className="font-medium">
+              Операций: {data.count}. Сумма за выбранный период: {money.format(data.total)}
+            </p>
+          )}
           <div className="overflow-x-auto rounded-md border border-curai-border bg-curai-surface">
             <table className="w-full text-left text-sm">
               <thead className="bg-curai-subtle">
