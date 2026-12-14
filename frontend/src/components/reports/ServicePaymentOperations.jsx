@@ -88,7 +88,14 @@ export default function ServicePaymentOperations({ scope }) {
         const payload = await result.json();
         if (!result.ok) throw new Error(typeof payload.detail === 'string' ? payload.detail : 'Не удалось загрузить оплаты');
         if (abort.signal.aborted) return;
-        setLookups({ methods: payload.payment_methods, employees: payload.employees });
+        setLookups(previous => {
+          const employees = payload.employees;
+          // A former employee may only be in the directory for periods with recorded payments.
+          const selected = employee && payload.scope === 'all' &&
+            !employees.some(person => person.id === employee) &&
+            previous.employees.find(person => person.id === employee);
+          return { methods: payload.payment_methods, employees: selected ? [...employees, selected] : employees };
+        });
         setResponse({ requestKey, data: payload });
       } catch (error) {
         if (!abort.signal.aborted) setResponse({ requestKey, error: error.message });
@@ -96,7 +103,7 @@ export default function ServicePaymentOperations({ scope }) {
     }
     fetchOperations();
     return () => abort.abort();
-  }, [query, requestKey]);
+  }, [query, requestKey, employee]);
 
   const currentResponse = response?.requestKey === requestKey ? response : null;
   const data = currentResponse?.data;
@@ -106,7 +113,6 @@ export default function ServicePaymentOperations({ scope }) {
     setPage(1);
     if (resetOptions) {
       setDay('');
-      setEmployee('');
       setPaymentMethod('');
     }
   };
@@ -118,7 +124,6 @@ export default function ServicePaymentOperations({ scope }) {
       setMonth(String(Number(value.slice(5, 7))));
     }
     setPage(1);
-    setEmployee('');
     setPaymentMethod('');
   };
 
