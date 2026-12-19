@@ -72,7 +72,7 @@ def seed_sync():
     # Same plan, same service, different cashiers and methods. Creator is deliberately different too.
     db.treatment_plans.insert_many([
         {"id": "mixed", "created_by": "two", "assigned_doctor_id": "one", "patient_id": "never-return",
-         "services": [{"service_row_id": "r", "service_name": "Консультация"}],
+         "services": [{"service_row_id": "r", "service_id": "catalog-consult", "service_name": "Консультация"}],
          "accounting_events": [
              movement("service_receipt", "one", 1250, method="cash-id", service_row_id="r"),
              movement("session_receipt", "two", 3100, method="qr-id", service_row_id="r"),
@@ -214,3 +214,25 @@ async def test_summary_and_detail_are_not_available_to_clinic_staff(http, path):
         result = await http.get("/api/reports/services-report" + path,
                                 headers={"Authorization": "Bearer " + who})
         assert result.status_code == 403, result.text
+
+@pytest.mark.parametrize(
+    "who,filters,expected",
+    [
+        ("boss", {}, {"price:catalog-consult": 435000, "unassigned:deposit": 100000, "unassigned:advance": 190000}),
+        ("one", {}, {"price:catalog-consult": 125000, "unassigned:deposit": 100000, "unassigned:advance": 110000}),
+        ("boss", {"employee_id": "two", "payment_method": "id:qr-id"}, {"price:catalog-consult": 310000}),
+        ("reception", {}, {}),
+    ],
+)
+async def test_daily_price_positions_match_filtered_receipts_not_page(http, who, filters, expected):
+    response = await http.get(OPS, params={"day": "2026-12-14", "page_size": 1, **filters},
+                              headers={"Authorization": "Bearer " + who})
+    assert response.status_code == 200, response.text
+    data = response.json()
+    daily = data["daily"]
+    positions = daily["price_positions"]
+    assert {group["id"]: group["received_minor"] for group in positions} == expected
+    assert sum(expected.values()) == daily["received_minor"]
+    assert sum(group["count"] for group in positions) == daily["count"]
+    assert len(data["items"]) == min(daily["count"], 1)
+    assert all("_price_id" not in item for item in data["items"])

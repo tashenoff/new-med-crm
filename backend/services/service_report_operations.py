@@ -63,7 +63,7 @@ def period_bounds(year, month, day=None):
     return {"$gte": start.astimezone(timezone.utc), "$lt": end.astimezone(timezone.utc)}
 
 
-def recorded_row(value, kind, *, service_name=None):
+def recorded_row(value, kind, *, service_name=None, price_id=None):
     try:
         amount = cents(value.get("amount_kzt"))
     except (ValueError, TypeError, InvalidOperation, OverflowError):
@@ -79,7 +79,7 @@ def recorded_row(value, kind, *, service_name=None):
         "_legacy_method": value.get("payment_method"),
         "_method_name": value.get("payment_method_name"),
         "_sort": at.astimezone(timezone.utc),
-        "service_name": service_name,
+        "service_name": service_name, "_price_id": price_id,
     }
 
 
@@ -100,24 +100,39 @@ def event_pipeline(field, conditions, project):
     ]
 
 
-def service_name(plan, event):
+def service_position(plan, event):
     row_id, service_id = event.get("service_row_id"), event.get("service_id")
     for row in plan.get("services", []):
         if row_id and row.get("service_row_id") == row_id:
-            return row.get("service_name")
+            return row.get("service_name"), row.get("service_id") or service_id
     if service_id:
         names = {row.get("service_name") for row in plan.get("services", []) if row.get("service_id") == service_id}
         if len(names) == 1:
-            return names.pop()
-    return None
+            return names.pop(), service_id
+    return None, None
 
 
 def is_incoming(row):
     return row["kind"] not in ("historical_deposit", "deposit_correction") and row["_cents"] > 0
 
 
-def incoming_for_day(rows, methods):
+def price_group(row):
+    name = (row["service_name"] or "").strip()
+    if row["kind"] == "appointment_deposit":
+        return ("unassigned", "deposit"), "Депозиты без позиции прайса"
+    if row["kind"] == "plan_advance" and not name:
+        return ("unassigned", "advance"), "Авансы без позиции прайса"
+    if not name:
+        return ("unassigned", "payment"), "Оплаты без позиции прайса"
+    price_id = row["_price_id"]
+    if price_id:
+        return ("price", str(price_id)), name
+    return ("name", name.casefold()), name
+
+
+def incoming_for_day(rows, methods, *, include_price=False):
     groups = {}
+    prices = {}
     excluded = {}
     for row in rows:
         token, kind, amount = row["_method_token"], row["kind"], row["_cents"]
@@ -132,7 +147,17 @@ def incoming_for_day(rows, methods):
                                            "received_minor": 0, "count": 0})
         entry["received_minor"] += amount
         entry["count"] += 1
+        if include_price:
+            group_key, group_name = price_group(row)
+            group = prices.setdefault(group_key, {"id": ":".join(group_key), "name": group_name,
+                                                  "received_minor": 0, "count": 0})
+            group["name"] = min(group["name"], group_name, key=lambda name: (name.casefold(), name))
+            group["received_minor"] += amount
+            group["count"] += 1
     return {
+        **({"price_positions": sorted(prices.values(), key=lambda group: (
+            group["id"].startswith("unassigned:"), -group["received_minor"], group["name"].casefold(), group["id"]
+        ))} if include_price else {}),
         "methods": sorted(groups.values(), key=lambda group: group["name"].casefold()),
         "excluded": sorted(excluded.values(), key=lambda entry: entry["kind"]),
         "received_minor": sum(group["received_minor"] for group in groups.values()),
@@ -209,7 +234,8 @@ async def load_report(db, *, scope, user_id, year, month, method_id, actor_id, p
             # The old ledger saved the system assigning funds, not the employee receiving them.
             event = {**event, "recorded_by": None}
             kind = "historical_deposit"
-        rows.append(recorded_row(event, kind, service_name=service_name(plan, event)))
+        name, price_id = service_position(plan, event)
+        rows.append(recorded_row(event, kind, service_name=name, price_id=price_id))
     for booking in booking_rows:
         event = booking["deposit_report_events"]
         rows.append(recorded_row(event, event["kind"]))
@@ -259,7 +285,7 @@ async def load_report(db, *, scope, user_id, year, month, method_id, actor_id, p
         methods.setdefault(row["_method_token"], row["payment_method"])
     if method_id and method_id not in methods:
         raise HTTPException(422, "Неизвестный способ оплаты")
-    daily = incoming_for_day(selected, methods) if day is not None else None
+    daily = incoming_for_day(selected, methods, include_price=True) if day is not None else None
     if daily is not None and scope == "all" and (actor_id or method_id):
         clinic = incoming_for_day(rows, methods)
         daily["clinic_received_minor"] = clinic["received_minor"]
@@ -273,6 +299,7 @@ async def load_report(db, *, scope, user_id, year, month, method_id, actor_id, p
         row["amount"] = row.pop("_cents") / 100
         row.pop("_method_token")
         row.pop("_sort")
+        row.pop("_price_id")
     return {
         "scope": scope, "items": items, "count": len(selected), "total": total / 100, "page": page,
         **({"day": day.isoformat(), "daily": daily} if day is not None else {}),
