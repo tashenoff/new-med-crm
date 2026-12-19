@@ -49,6 +49,35 @@ function DailyTotals({ totals }) {
   );
 }
 
+function DailyPricePositions({ positions }) {
+  if (!positions) return null;
+  return (
+    <details className="rounded-md border border-curai-border bg-curai-surface p-3 text-sm" open>
+      <summary className="cursor-pointer font-medium">По позициям прайса</summary>
+      {positions.length ? (
+        <table className="mt-2 w-full text-left">
+          <thead className="bg-curai-subtle">
+            <tr>
+              <th scope="col" className={cell}>Позиция</th>
+              <th scope="col" className={cell + ' text-right'}>Платежей</th>
+              <th scope="col" className={cell + ' text-right'}>Принято</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-curai-border">
+            {positions.map(position => (
+              <tr key={position.id}>
+                <td className={cell}>{position.name}</td>
+                <td className={cell + ' text-right'}>{position.count}</td>
+                <td className={cell + ' whitespace-nowrap text-right'}>{money.format(position.received_minor / 100)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : <p className="mt-2 text-curai-muted">Нет поступлений по выбранным фильтрам.</p>}
+    </details>
+  );
+}
+
 export default function ServicePaymentOperations({ scope }) {
   const current = Object.fromEntries(dayFormatter.formatToParts(new Date()).map(part => [part.type, part.value]));
   const today = [current.year, current.month, current.day].join('-');
@@ -185,6 +214,7 @@ export default function ServicePaymentOperations({ scope }) {
               Операций: {data.count}. Сумма за выбранный период: {money.format(data.total)}
             </p>
           )}
+          {dailyMode && data.daily && <DailyPricePositions positions={data.daily.price_positions} />}
           <div className="overflow-x-auto rounded-md border border-curai-border bg-curai-surface">
             <table className="w-full text-left text-sm">
               <thead className="bg-curai-subtle">
