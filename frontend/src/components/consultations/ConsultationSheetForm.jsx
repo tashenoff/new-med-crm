@@ -5,7 +5,7 @@ import ServiceCheckboxSelector from './ServiceCheckboxSelector';
 import ToothChart from '../dental/ToothChart';
 import { isToothService, dentalTotal } from '../../utils/dentalService';
 
-const ConsultationSheetForm = ({ patientId, onSave, onSaved, onCancel, editingSheet = null }) => {
+const ConsultationSheetForm = ({ patientId, onSave, onSaved, onCancel, editingSheet = null, authorName = null }) => {
   const [showServicePicker, setShowServicePicker] = useState(false);
   const servicePickerRef = useRef(null);
   const servicePickerButtonRef = useRef(null);
@@ -233,6 +233,7 @@ const ConsultationSheetForm = ({ patientId, onSave, onSaved, onCancel, editingSh
     <form onSubmit={handleSubmit} className="curai-consultation-form space-y-4" data-optional-fields-hidden={!visibleFields.recommendations && !visibleFields.treatment && !visibleFields.notes}>
 <div className="curai-consultation-fields-scroll"><div className="curai-consultation-form-body space-y-4">
       {submitError && <div role="alert" className="text-curai-negative text-sm">{submitError}</div>}
+      <div className="text-xs text-curai-muted">Автор: {(editingSheet ? editingSheet.created_by_name : authorName)?.trim() || 'Не указан'}</div>
       {/* Врач */}
       <div>
         <label className="block text-sm font-medium text-curai-ink mb-1">

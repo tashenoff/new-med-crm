@@ -146,6 +146,7 @@ const CalendarPage = ({ user }) => {
       onSave: handleSaveAppointment,
       onCreatePatient: handleCreatePatientFromAppointment,
       appointments: appointmentsHook.appointments,
+      enableConsultations: true,
       hideAddPlanForm: true // Скрываем форму добавления плана лечения в календаре
     });
   };
@@ -200,6 +201,7 @@ const CalendarPage = ({ user }) => {
       onSave: handleSaveAppointment,
       onCreatePatient: handleCreatePatientFromAppointment,
       appointments: appointmentsHook.appointments,
+      enableConsultations: true,
       hideAddPlanForm: true // Скрываем форму добавления плана лечения в календаре
     };
     
@@ -254,6 +256,7 @@ const CalendarPage = ({ user }) => {
       onSave: handleSaveAppointment,
       onCreatePatient: handleCreatePatientFromAppointment,
       appointments: appointmentsHook.appointments,
+      enableConsultations: true,
       hideAddPlanForm: true // Скрываем форму добавления плана лечения в календаре
     };
     

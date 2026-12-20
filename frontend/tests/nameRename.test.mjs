@@ -378,10 +378,10 @@ test('shared appointment save failure stays open and displays a readable error',
 
 const sharedPlan = id => ({id,title:`Shared plan ${id}`,created_at:'2026-10-19T09:40:00',created_by_name:'Fixture clinician',total_cost:1000,paid_amount:0,services:[{service_id:`service-${id}`,service_row_id:`row-${id}`,service_name:`Service ${id}`,total_price:1000,quantity_total:1,quantity_completed:0,occurrence_ids:[`occ-${id}`]}]});
 for(const mode of ['calendar-create','calendar-edit','whatsapp-patient','crm-create']) {
- test(`existing payment and plan tabs use R21/R22 in ${mode} without adding consultations`,async t=>{
-  const plans=[sharedPlan('a'),sharedPlan('b')],manual=mode==='crm-create';
-  const ui=await mount(t,AppointmentModal,{show:true,appointmentForm:{...booking,patient_id:'patient'},patients:[{id:'patient',full_name:'Fixture Patient'}],doctors:[],editingItem:mode==='calendar-edit'?{id:'appointment',patient_name:'Fixture Patient'}:null,hideAddPlanForm:!manual,onSave:async()=>{}},{fetch:async url=>url.endsWith('/treatment-plans')?{ok:true,json:async()=>plans}:undefined});
-  assert.equal(ui.body.querySelectorAll('[role="tab"]').length,4);assert.equal(button(ui,'Консультации'),undefined);
+ test(`existing payment and plan tabs use R21/R22 in ${mode} with consultations only in calendar`,async t=>{
+  const plans=[sharedPlan('a'),sharedPlan('b')],manual=mode==='crm-create', calendar=mode.startsWith('calendar-');
+  const ui=await mount(t,AppointmentModal,{show:true,appointmentForm:{...booking,patient_id:'patient'},patients:[{id:'patient',full_name:'Fixture Patient'}],doctors:[],editingItem:mode==='calendar-edit'?{id:'appointment',patient_name:'Fixture Patient'}:null,hideAddPlanForm:!manual,enableConsultations:calendar,onSave:async()=>{}},{fetch:async url=>url.endsWith('/treatment-plans')?{ok:true,json:async()=>plans}:undefined});
+  assert.equal(ui.body.querySelectorAll('[role="tab"]').length,calendar?5:4);assert.equal(Boolean(button(ui,'Консультации')),calendar);
   await ui.click(button(ui,'План лечения'));assert.ok(ui.body.querySelector('.curai-plan-workspace-treatment'));assert.equal(ui.body.querySelectorAll('.curai-plan-option').length,2);
   await ui.click(ui.body.querySelectorAll('.curai-plan-option')[1]);assert.equal(ui.body.querySelector('.curai-treatment-plan-details h4').textContent,'Shared plan b');
   assert.equal(Boolean(button(ui,'Редактировать план')),manual);assert.equal(Boolean(button(ui,'Удалить план')),manual);
@@ -405,4 +405,18 @@ test('appointment payment rejects stale patient results and shows no settled fal
 test('appointment plan error and empty response never display a paid balance from zero fallback',async t=>{
  const ui=await mount(t,AppointmentModal,{show:true,appointmentForm:{...booking,patient_id:'patient'},patients:[{id:'patient',full_name:'Fixture Patient'}],doctors:[],hideAddPlanForm:true},{fetch:async url=>url.endsWith('/treatment-plans')?{ok:false}:undefined});
  await ui.click(button(ui,'Оплата'));assert.match(ui.body.textContent,/Не удалось загрузить планы/);assert.equal(ui.body.querySelector('.curai-r21-total-due'),null);
+});
+
+test('calendar consultation tab never displays a late response belonging to another patient',async t=>{
+ let resolveOld; const old = new Promise(resolve=>{resolveOld=resolve;});
+ const patients=[{id:'patient',full_name:'Patient A'},{id:'patient-b',full_name:'Patient B'}], doctors=[];
+ const sheet=id=>({id:'sheet-'+id,patient_id:id,doctor_name:'Fixture physician',created_by_name:'Author '+id,created_at:'2026-12-20T09:00:00Z',consultation_date:'2026-12-20T09:00:00Z'});
+ const props={show:true,enableConsultations:true,hideAddPlanForm:true,user:{permissions:['patients_view','patients_edit','calendar_view','calendar_edit']},appointments:[],appointmentForm:{...booking,patient_id:'patient'},patients,doctors};
+ const ui=await mount(t,AppointmentModal,props,{fetch:async url=>url.endsWith('/patient/consultation-sheets')?old:url.endsWith('/patient-b/consultation-sheets')?{ok:true,json:async()=>[sheet('patient-b')]}:undefined});
+ await ui.click(button(ui,'Консультации'));assert.match(ui.body.textContent,/Загрузка консультаций/);
+ await ui.render(AppointmentModal,{...props,appointmentForm:{...booking,patient_id:'patient-b'}});
+ assert.match(ui.body.querySelector('.curai-consultation-card-header').textContent,/Author patient-b/);
+ await act(async()=>resolveOld({ok:true,json:async()=>[sheet('patient')]}));
+ assert.equal(ui.body.querySelectorAll('.curai-consultation-card-header').length,1);
+ assert.match(ui.body.querySelector('.curai-consultation-card-header').textContent,/Author patient-b/);
 });

@@ -18,6 +18,7 @@ import { inputClasses, selectClasses, textareaClasses, buttonPrimaryClasses, but
 import ServiceSelector from '../treatment/ServiceSelector';
 import PatientPaymentWorkspace from '../treatment/PatientPaymentWorkspace';
 import PatientTreatmentWorkspace from '../treatment/PatientTreatmentWorkspace';
+import PatientConsultations from '../consultations/PatientConsultations';
 import { PlanEmptyState } from '../treatment/shared/PatientPlanWorkspace';
 import AppointmentTimeFields from './appointment/AppointmentTimeFields';
 import {
@@ -46,6 +47,7 @@ const AppointmentModal = ({
   errorMessage = null,
   onCreatePatient = () => { },
   appointments = [], // Добавляем пропс для существующих записей
+  enableConsultations = false,
   hideAddPlanForm = false, // Скрыть форму добавления плана лечения (для календаря)
   hideCreatePatientButton = false // Скрыть кнопку создания пациента (для CRM - пациент создается автоматически)
 }) => {
@@ -73,6 +75,7 @@ const AppointmentModal = ({
   
   const [showNewPatientForm, setShowNewPatientForm] = useState(false);
   const [activeTab, setActiveTab] = useState('appointment');
+  const [showConsultationForm, setShowConsultationForm] = useState(false);
   const [documents, setDocuments] = useState([]);
   const [treatmentPlans, setTreatmentPlans] = useState([]);
   const [plansPatientId, setPlansPatientId] = useState(null);
@@ -166,6 +169,10 @@ const [sources, setSources] = useState([]);
       return response.json();
     }
   });
+  useEffect(() => {
+    setShowConsultationForm(false);
+    if (!enableConsultations || !selectedPatient?.id || !canAction(user, 'patients_view')) setActiveTab(tab => tab === 'consultations' ? 'appointment' : tab);
+  }, [show, selectedPatient?.id, enableConsultations, canAction(user, 'patients_view')]);
   const planPatientRef = useRef(null);
   planPatientRef.current = show ? selectedPatient?.id : null;
   const currentTreatmentPlans = plansPatientId === selectedPatient?.id ? treatmentPlans : [];
@@ -1054,11 +1061,11 @@ const handleCreateNewPatient = async (e) => {
     <Modal
       show={show}
       onClose={onClose}
-      title={editingItem ? 'Редактировать запись' : 'Новая запись на прием'}
+      title={activeTab === 'consultations' ? 'Консультации: ' + (selectedPatient?.full_name || 'Пациент') : editingItem ? 'Редактировать запись' : 'Новая запись на прием'}
       errorMessage={submitError || errorMessage}
       className={`curai-patient-dialog curai-appointment-dialog${['plans','payment'].includes(activeTab) && !(activeTab === 'plans' && !hideAddPlanForm && (showPlanForm || editingPlan)) ? ' curai-patient-workspace-dialog' : ''}`}
       size={['plans','payment'].includes(activeTab) ? 'max-w-[1240px]' : 'max-w-4xl'}
-      subheader={<div className="curai-patient-tabbar"><nav className="curai-patient-tabs" role="tablist" aria-label="Разделы записи">
+      subheader={activeTab === 'consultations' && showConsultationForm ? null : <div className="curai-patient-tabbar"><nav className="curai-patient-tabs" role="tablist" aria-label="Разделы записи">
           <button
             onClick={() => setActiveTab('appointment')}
             className={tabClasses(activeTab === 'appointment')} role="tab" aria-selected={activeTab === 'appointment'}
@@ -1073,6 +1080,10 @@ const handleCreateNewPatient = async (e) => {
               >
                 Документы пациента
               </button>
+              {enableConsultations && canAction(user, 'patients_view') && <button type="button"
+                onClick={() => setActiveTab('consultations')}
+                className={tabClasses(activeTab === 'consultations')} role="tab" aria-selected={activeTab === 'consultations'}
+              >Консультации</button>}
               <button
                 onClick={() => setActiveTab('plans')}
                 className={tabClasses(activeTab === 'plans')} role="tab" aria-selected={activeTab === 'plans'}
@@ -1696,6 +1707,12 @@ const handleCreateNewPatient = async (e) => {
       )}
 
       {/* Documents Tab Content */}
+      {activeTab === 'consultations' && enableConsultations && selectedPatient && canAction(user, 'patients_view') && (
+        <PatientConsultations key={selectedPatient.id} user={user} selectedPatient={selectedPatient}
+          showConsultationForm={showConsultationForm} setShowConsultationForm={setShowConsultationForm}
+          onChanged={fetchTreatmentPlans} />
+      )}
+
       {activeTab === 'documents' && selectedPatient && (
         <div className="space-y-4">
           <div className="bg-curai-selected p-3 rounded-md">

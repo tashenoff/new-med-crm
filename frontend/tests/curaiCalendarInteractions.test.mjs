@@ -40,15 +40,16 @@ async function mount(context, canEdit = true) {
   });
   const calls = { slot: [], edit: [], status: [], move: [] };
   const appointment = { id: 'appointment', patient_id: 'patient', doctor_id: 'doctor', room_id: 'room', appointment_date: '2026-10-19', appointment_time: '08:30', end_time: '09:00', status: 'confirmed' };
-  await act(async () => root.render(React.createElement(CalendarView, {
-    appointments: [appointment], patients: [{ id: 'patient', full_name: 'Test patient' }],
+  const render = async (appointments) => act(async () => root.render(React.createElement(CalendarView, {
+    appointments, patients: [{ id: 'patient', full_name: 'Test patient' }],
     doctors: [{ id: 'doctor', full_name: 'Test doctor', calendar_color: '#3B82F6' }],
     rooms: [{ id: 'room', name: 'Room', schedule: [{ day_of_week: 0, is_active: true, start_time: '08:00', end_time: '20:00', doctor_id: 'doctor' }] }, { id: 'empty', name: 'Empty', schedule: [] }],
     currentDate: new Date(2026, 9, 19), onDateChange() {}, canEdit,
     onSlotClick: (...args) => calls.slot.push(args), onEditAppointment: value => calls.edit.push(value),
     onStatusChange: (...args) => calls.status.push(args), onMoveAppointment: (...args) => calls.move.push(args),
   })));
-  return { document: dom.window.document, calls, appointment };
+  await render([appointment]);
+  return { document: dom.window.document, calls, appointment, render };
 }
 
 test('Curai grid preserves slot and appointment callbacks and room schedule filtering', async context => {
@@ -87,4 +88,25 @@ test('Curai calendar design slot height remains aligned with duration geometry',
   for (const [end, slots] of [['09:00', 1], ['09:30', 2], ['10:00', 3]]) {
     assert.equal(getAppointmentHeight({ appointment_time: '08:30', end_time: end }), tokens.calendar['slot-height'] * slots);
   }
+});
+
+test('cancelled appointment no longer covers the released slot and new booking renders alone', async context => {
+  const { document, calls, appointment, render } = await mount(context);
+  const room = document.querySelector('.calendar-room-column');
+  const slot = room.querySelectorAll('.calendar-timeslot')[1];
+  await act(async () => slot.click());
+  assert.equal(calls.slot.length, 0);
+  const cancelled = {...appointment, status: 'cancelled'};
+  await render([cancelled]);
+  assert.equal(room.querySelectorAll('.curai-appointment-card').length, 0);
+  await act(async () => slot.click());
+  assert.deepEqual(calls.slot, [['2026-10-19', '08:30', 'room']]);
+  await render([cancelled, {...appointment, id: 'replacement', status: 'scheduled'}]);
+  assert.equal(room.querySelectorAll('.curai-appointment-card').length, 1);
+  await act(async () => slot.click());
+  assert.equal(calls.slot.length, 1, 'replacement blocks the slot');
+  await render([{...cancelled, room_id: null}, {...appointment, id: 'replacement', status: 'no_show'}]);
+  assert.equal(room.querySelectorAll('.curai-appointment-card').length, 0, 'legacy and no-show records are non-blocking too');
+  await act(async () => slot.click());
+  assert.equal(calls.slot.length, 2);
 });

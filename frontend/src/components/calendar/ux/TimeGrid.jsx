@@ -5,6 +5,7 @@ import TimeSlot from './TimeSlot';
 import AppointmentCard from './AppointmentCard';
 import { themeClasses } from '../../../hooks/useTheme';
 import { getAppointmentLayout } from '../utils/appointmentLayout';
+import { isBlockingAppointment } from '../utils/appointmentUtils';
 import { SLOT_INTERVAL_MINUTES, timeToMinutes } from '../../../config/calendarConfig';
 
 /**
@@ -80,7 +81,7 @@ const TimeGrid = ({
   const startMinutes = timeToMinutes(timeSlots[0]);
   const endMinutes = startMinutes + timeSlots.length * SLOT_INTERVAL_MINUTES;
   const roomAppointments = appointments.filter(appointment => {
-    if (appointment.appointment_date !== dateString) return false;
+    if (!isBlockingAppointment(appointment) || appointment.appointment_date !== dateString) return false;
     if (appointment.room_id) return appointment.room_id === room.id;
     // Preserve the legacy room inference for appointments without room_id.
     return getAvailableDoctorForSlot(room, dateString, appointment.appointment_time)?.id === appointment.doctor_id;

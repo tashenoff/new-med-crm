@@ -46,6 +46,7 @@ const PatientSelector = await compile('../src/components/treatment/ServiceSelect
 const ConsultationSelector = await compile('../src/components/consultations/ServiceCheckboxSelector.jsx');
 const ConsultationForm = await compile('../src/components/consultations/ConsultationSheetForm.jsx', true);
 const PatientModal = await compile('../src/components/modals/PatientModal.js', true, true);
+const AppointmentModal = await compile('../src/components/modals/AppointmentModal.js', true, true);
 const doctors = ['doctor-default', 'doctor-other'].map(doctor_id => ({
   doctor_id, doctor_name: doctor_id, has_schedule: true, schedule_start: '09:00', schedule_end: '11:00', booked: []
 }));
@@ -65,13 +66,15 @@ test('slot validation independently requires matching doctor, bounds and exactly
   assert.equal(isBookableSlot(doctors[0], { ...slot, start: '23:30', end: '09:00' }, ['23:30'], endTime), false);
 });
 
-async function mount(context, Component, props = {}, request = null, priceList = [service], availabilityFor = () => availability) {
+async function mount(context, Component, props = {}, request = null, priceList = [service], availabilityFor = () => availability, consultationSheets = [], consultationPlans = []) {
   const dom = new JSDOM('<html><body><div id="root"></div></body></html>', { url: 'http://localhost' });
   const globals = { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage,
     IS_REACT_ACT_ENVIRONMENT: true, alert: message => alerts.push(message),
     fetch: async (url, options) => {
       if (options?.method === 'POST') return request(url, options);
-      const data = String(url).includes('specialists-availability') ? availabilityFor(url)
+      const data = String(url).endsWith('/consultation-sheets') ? consultationSheets
+        : String(url).endsWith('/treatment-plans') ? consultationPlans
+        : String(url).includes('specialists-availability') ? availabilityFor(url)
         : String(url).includes('service-prices') ? priceList
         : String(url).includes('service-categories') ? [{ name: 'Category' }] : [];
       return { ok: true, json: async () => data };
@@ -104,7 +107,7 @@ async function mount(context, Component, props = {}, request = null, priceList =
     assert.ok(element, 'button exists');
     await act(async () => element.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })));
   };
-  return { container: Component === PatientModal || Component === ConsultationForm ? dom.window.document.body : container, alerts, change, click, dom };
+  return { container: Component === PatientModal || Component === ConsultationForm || Component === AppointmentModal ? dom.window.document.body : container, alerts, change, click, dom };
 }
 const button = (container, text) => [...container.querySelectorAll('button')].find(element => element.textContent.includes(text));
 
@@ -668,4 +671,90 @@ test('patient-card consultation save propagates HTTP failure without closing or 
   assert.ok(requests[0].endsWith('/consultation-sheets'));
   assert.match(ui.container.textContent, /Plan persistence failed/);
   assert.ok(button(ui.container, '+ Выбрать услуги'), 'form remains open on failure');
+});
+
+test('consultation card and editor show the original author, not doctor or current editor', async context => {
+  const sheet = { id: 'sheet', patient_id: 'patient', doctor_id: 'doctor-other', doctor_name: 'Test physician',
+    created_by: 'original', created_by_name: 'Original receptionist', created_at: '2026-12-19T09:00:00Z', consultation_date: '2026-12-19T09:00:00Z' };
+  const user = { full_name: 'Current receptionist', permissions: ['patients_view','patients_edit','patients_delete','patients_export'] };
+  const ui = await mount(context, PatientModal, { show: true, user, editingItem: { id: 'patient', full_name: 'Test Patient' } }, null, [service], () => availability, [sheet]);
+  await ui.click(button(ui.container, 'Консультации'));
+  const header = ui.container.querySelector('.curai-consultation-card-header');
+  assert.match(header.textContent, /Test physician/);
+  assert.match(header.textContent, /Автор: Original receptionist/);
+  assert.doesNotMatch(header.textContent, /Current receptionist/);
+  await ui.click(button(header, 'Редактировать'));
+  assert.match(ui.container.querySelector('form').textContent, /Автор: Original receptionist/);
+  await ui.click(button(ui.container, 'Отмена'));
+  await ui.click(ui.container.querySelector('[data-guide="new-consultation-btn"]'));
+  assert.match(ui.container.querySelector('form').textContent, /Автор: Current receptionist/);
+});
+
+test('appointment modal reuses consultations for selected patient and does not save the pending appointment', async context => {
+  const patient = {id: 'patient', full_name: 'Test Patient'};
+  const other = {id:'other', full_name:'Other Patient'};
+  const sheets = [], plans = [];
+  const writes = [];
+  globalThis.scheduledServices = [{service_id: 'simple', service_name: 'Fixture service', quantity: 1, price_per_unit: 100, total_price:100}];
+  const form = {patient_id:'patient',appointment_date:'2026-12-20',appointment_time:'10:00',end_time:'10:30',notes:'Keep booking draft'};
+  const ui = await mount(context, AppointmentModal, {
+    show: true, enableConsultations:true, hideAddPlanForm:true, appointmentForm: form, patients:[patient,other], doctors:[], appointments:[],
+    user:{full_name:'Fixture receptionist',permissions:['calendar_view','calendar_edit','patients_view','patients_edit','patients_export','patients_delete']},
+    onSave: () => { throw new Error('Consultation must not save appointment'); }
+  }, async (url, options) => {
+    writes.push({url:String(url),body:JSON.parse(options.body)});
+    sheets.push({id:'new-sheet',patient_id:'patient',doctor_name:'Fixture physician',created_by_name:'Fixture receptionist',
+      consultation_date:'2026-12-20T09:00:00Z',created_at:'2026-12-20T09:00:00Z',treatment_services:globalThis.scheduledServices});
+    plans.push({id:'one-plan',patient_id:'patient',title:'Fixture plan',total_cost:100,paid_amount:0,created_at:'2026-12-20T09:00:00Z',created_by_name:'Fixture receptionist',services:[{service_id:'simple',service_row_id:'row-simple',service_name:'Fixture service',quantity_total:1,quantity_completed:0,total_price:100,paid_amount:0,payment_status:'unpaid',occurrence_ids:['occ-simple']}]});
+    return {ok:true,json:async()=>sheets[0]};
+  }, [service], ()=>availability, sheets, plans);
+  const tab = [...ui.container.querySelectorAll('[role="tab"]')].find(el => el.textContent.trim()==='Консультации');
+  assert.ok(tab);
+  await ui.click(tab);
+  await ui.click(ui.container.querySelector('[data-guide="new-consultation-btn"]'));
+  assert.match(ui.container.querySelector('form').textContent,/Автор: Fixture receptionist/);
+  await ui.click(button(ui.container,'+ Выбрать услуги'));
+  await ui.click(button(ui.container,'Add fixture'));
+  await act(async () => ui.container.querySelector('form').dispatchEvent(new ui.dom.window.Event('submit',{bubbles:true,cancelable:true})));
+  assert.equal(writes.length,1);
+  assert.match(writes[0].url,/\/patients\/patient\/consultation-sheets$/);
+  assert.equal(writes[0].body.patient_id,'patient');
+  assert.match(ui.container.querySelector('.curai-consultation-card-header').textContent,/Fixture receptionist/);
+  await ui.click([...ui.container.querySelectorAll('[role="tab"]')].find(el=>el.textContent.trim()==='План лечения'));
+  assert.equal(ui.container.querySelectorAll('.curai-plan-option').length,1);
+  assert.match(ui.container.querySelector('.curai-plan-option').textContent,/Fixture plan/);
+  await ui.click([...ui.container.querySelectorAll('[role="tab"]')].find(el=>el.textContent.trim()==='Запись на прием'));
+  assert.ok([...ui.container.querySelectorAll('textarea')].some(e=>e.value==='Keep booking draft'));
+});
+
+test('appointment consultations not exposed without patient-view permission', async context => {
+  const ui = await mount(context, AppointmentModal, {
+    show:true, enableConsultations:true, patients:[{id:'patient',full_name:'Test Patient'}], doctors:[], appointments:[], appointmentForm:{patient_id:'patient'},
+    user:{permissions:['calendar_view','calendar_edit']}
+  });
+  assert.ok(![...ui.container.querySelectorAll('[role="tab"]')].some(e=>e.textContent.trim()==='Консультации'));
+  assert.equal(ui.container.querySelector('.curai-patient-consultations'),null);
+});
+
+test('appointment consultations require a saved patient even when user may edit consultations', async context => {
+  const ui = await mount(context, AppointmentModal, {
+    show:true, enableConsultations:true, patients:[], doctors:[], appointments:[], appointmentForm:{patient_id:''},
+    user:{permissions:['calendar_view','calendar_edit','patients_view','patients_edit']}
+  });
+  assert.ok(![...ui.container.querySelectorAll('[role="tab"]')].some(e=>e.textContent.trim()==='Консультации'));
+});
+
+test('appointment consultations page allows reading but not writing without patient-edit right', async context => {
+  const patient={id:'patient',full_name:'Test Patient'};
+  const sheet={id:'sheet',patient_id:'patient',doctor_name:'Test physician',created_by_name:'Original receptionist',
+    created_at:'2026-12-19T09:00:00Z',consultation_date:'2026-12-19T09:00:00Z'};
+  const ui=await mount(context, AppointmentModal, {
+    show:true,enableConsultations:true,patients:[patient],doctors:[],appointments:[],appointmentForm:{patient_id:patient.id},
+    user:{permissions:['calendar_view','patients_view']}
+  }, async()=>{throw new Error('Read-only user must not write');}, [service],()=>availability,[sheet]);
+  await ui.click([...ui.container.querySelectorAll('[role="tab"]')].find(e=>e.textContent.trim()==='Консультации'));
+  assert.match(ui.container.querySelector('.curai-consultation-card-header').textContent,/Original receptionist/);
+  assert.equal(ui.container.querySelector('[data-guide="new-consultation-btn"]').disabled,true);
+  assert.equal(button(ui.container,'Редактировать').disabled,true);
+  assert.equal(button(ui.container,'В архив').disabled,true);
 });

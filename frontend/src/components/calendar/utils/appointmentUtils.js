@@ -1,5 +1,8 @@
 import { isTimeInAppointmentRange } from './timeUtils';
 
+// Keep rendered appointment cards and occupancy checks on the same rule.
+export const isBlockingAppointment = appointment => !['cancelled', 'no_show'].includes(appointment.status);
+
 /**
  * Утилиты для работы с записями
  */
@@ -17,7 +20,7 @@ import { isTimeInAppointmentRange } from './timeUtils';
 export const isSlotOccupied = (appointments, rooms, getAvailableDoctorForSlot, roomId, date, time) => {
   // Сначала ищем записи с правильным room_id (новые записи)
   let appointment = appointments.find(apt => 
-    !['cancelled', 'no_show'].includes(apt.status) &&
+    isBlockingAppointment(apt) &&
     apt.room_id === roomId && 
     apt.appointment_date === date && 
     isTimeInAppointmentRange(apt.appointment_time, apt.end_time, time)
@@ -30,7 +33,7 @@ export const isSlotOccupied = (appointments, rooms, getAvailableDoctorForSlot, r
   // Если не нашли записи с room_id, ищем старые записи без room_id
   if (!appointment) {
     const oldAppointment = appointments.find(apt => 
-      !['cancelled', 'no_show'].includes(apt.status) &&
+      isBlockingAppointment(apt) &&
       (!apt.room_id || apt.room_id === null || apt.room_id === '') && 
       apt.appointment_date === date && 
       isTimeInAppointmentRange(apt.appointment_time, apt.end_time, time)
@@ -118,7 +121,7 @@ export const checkTimeConflicts = (
   if (!endTime) return [];
   
   const conflictingAppointments = appointments.filter(apt => {
-    if (['cancelled', 'no_show'].includes(apt.status)) return false;
+    if (!isBlockingAppointment(apt)) return false;
     // Исключаем саму перемещаемую запись
     if (excludeAppointmentId && (apt._id === excludeAppointmentId || apt.id === excludeAppointmentId)) {
       return false;
