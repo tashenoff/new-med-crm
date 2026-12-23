@@ -1,5 +1,6 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import Modal from '../modals/Modal';
+import ScheduleDoctorSelect from './ScheduleDoctorSelect';
 import {inputClasses,selectClasses,buttonPrimaryClasses,buttonSecondaryClasses} from '../modals/modalUtils';
 import {scheduleErrorMessage} from './scheduleValidation';
 
@@ -56,7 +57,13 @@ export default function PeriodDoctorSchedule({api,doctors,rooms,initialDoctor=''
     fetch(endpoint+'?'+new URLSearchParams({date_from:from,date_to:to}),{headers:auth(),signal:request.signal})
       .then(async r=>{const data=await r.json();if(!r.ok)throw Error(scheduleErrorMessage(data.detail)||'Не удалось загрузить график.');
         if(request.signal.aborted)return;
-        setDraft(Object.fromEntries((data.days||[]).map(day=>[day.date,day.shifts])));
+        const rows=data.days||[];
+        setDraft(Object.fromEntries(rows.map(day=>[day.date,day.shifts])));
+        // Use the doctor's most frequent room in the selected period, never overwrite a manual template choice.
+        const counts=new Map();
+        for(const day of rows)for(const shift of day.shifts||[])if(shift.room_id)counts.set(shift.room_id,(counts.get(shift.room_id)||0)+1);
+        const defaultRoom=[...counts].sort((a,b)=>b[1]-a[1])[0]?.[0]||'';
+        if(defaultRoom)setTemplate(old=>old.room_id?old:{...old,room_id:defaultRoom});
         setRevision(data.revision);setDirty(false);setShowMonth(from.slice(0,7));})
       .catch(e=>{if(!request.signal.aborted)setError(e.message)})
       .finally(()=>{if(!request.signal.aborted)setLoading(false)});
@@ -94,8 +101,8 @@ export default function PeriodDoctorSchedule({api,doctors,rooms,initialDoctor=''
     <div data-guide-form="doctor-schedule" className="space-y-4">
       <p className="text-sm text-curai-muted">Выберите врача и даты. Изменения затронут только этот период. Уже записанные приёмы не будут переноситься.</p>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <label className="text-sm">Врач<select aria-label="Врач" className={selectClasses} value={doctor} disabled={saving}
-          onChange={e=>changeScope(setDoctor,e.target.value)}><option value="">Выберите врача</option>{doctors.filter(d=>d.is_active!==false).map(d=><option key={d.id} value={d.id}>{d.full_name}</option>)}</select></label>
+        <ScheduleDoctorSelect doctors={doctors} value={doctor} disabled={saving}
+          onChange={id=>changeScope(value=>{setDoctor(value);setTemplate(blank);},id)} />
         <label className="text-sm">С даты<input aria-label="С даты" type="date" className={inputClasses} value={from} disabled={saving}
           onChange={e=>changeScope(setFrom,e.target.value)} /></label>
         <label className="text-sm">По дату<input aria-label="По дату" type="date" className={inputClasses} value={to} disabled={saving}
