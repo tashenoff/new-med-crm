@@ -255,6 +255,44 @@ test('calendar slot booking retains its own refresh, day and doctor without dupl
   h.assertOneCard();
 });
 
+test('calendar creates multiple bookings for the same patient without copying previous payment', async t => {
+  const h = await mount(t);
+  const firstRoom = () => document.querySelectorAll('.calendar-room-column')[0];
+  const secondRoom = () => document.querySelectorAll('.calendar-room-column')[1];
+  const selectedTimeSlot = column => column.querySelectorAll('.calendar-timeslot')[4];
+  await h.click(selectedTimeSlot(firstRoom()));
+  assert.equal(h.f.modal.appointmentForm.appointment_time, '10:00');
+  assert.equal(h.f.modal.appointmentForm.room_id, 'room-1');
+  await act(async () => h.f.modal.onSave({ ...h.form,
+    doctor_id: 'doctor-one', room_id: 'room-1',
+    deposit_type: 'fixed', deposit: 1000, payment_type_id: 'cash' }));
+  assert.equal(h.cards().length, 1);
+  assert.equal(h.f.modalOpen, false);
+  await h.click(selectedTimeSlot(secondRoom()));
+  assert.equal(h.f.modalOpen, true);
+  const next = h.f.modal.appointmentForm;
+  assert.equal(next.appointment_time, '10:00');
+  assert.equal(next.room_id, 'room-2');
+  assert.equal(next.deposit, 0);
+  assert.equal(next.deposit_type, '');
+  assert.equal(next.payment_type_id, undefined);
+  await act(async () => h.f.modal.onSave({
+    ...next, patient_id: h.form.patient_id, doctor_id: 'doctor-two',
+  }));
+  assert.equal(h.f.modalOpen, false);
+  assert.equal(h.f.writes.length, 2);
+  assert.equal(h.cards().length, 2);
+  assert.equal(firstRoom().querySelectorAll('.curai-appointment-card').length, 1);
+  assert.equal(secondRoom().querySelectorAll('.curai-appointment-card').length, 1);
+  assert.deepEqual(h.f.saved.map(row => [row.patient_id, row.doctor_id, row.room_id, row.appointment_time]), [
+    [h.form.patient_id, 'doctor-one', 'room-1', '10:00'],
+    [h.form.patient_id, 'doctor-two', 'room-2', '10:00'],
+  ]);
+  assert.equal(h.f.saved[0].deposit, 1000);
+  assert.equal(h.f.saved[1].deposit || 0, 0);
+  assert.equal(h.f.calendarReads, h.readsAfterDateSelection + 2);
+});
+
 test('WhatsApp booking for another day does not change the current calendar day or show a ghost card', async t => {
   const h = await mount(t);
   const selectedSubtitle = h.subtitle();

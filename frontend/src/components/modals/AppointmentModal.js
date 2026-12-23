@@ -1,4 +1,5 @@
 import PaymentMethodOptions from '../common/PaymentMethodOptions';
+import BookingDepositRefund from './appointment/BookingDepositRefund';
 import { canReceiveTreatmentPayment } from '../../utils/treatmentPaymentAccess';
 import { LoadingSpinner } from '../common/LoadingIndicator';
 import { downloadPatientDocument } from '../../utils/documentDownload';
@@ -47,12 +48,17 @@ const AppointmentModal = ({
   errorMessage = null,
   onCreatePatient = () => { },
   appointments = [], // Добавляем пропс для существующих записей
+  allowReserveBooking = false,
   enableConsultations = false,
   hideAddPlanForm = false, // Скрыть форму добавления плана лечения (для календаря)
+  onRefundRecorded = () => {},
   hideCreatePatientButton = false // Скрыть кнопку создания пациента (для CRM - пациент создается автоматически)
 }) => {
 // Используем локальное состояние для формы, чтобы изменения работали корректно
   const [appointmentForm, setLocalAppointmentForm] = useState(initialAppointmentForm);
+  const canReserveBooking = allowReserveBooking && ['super_admin', 'admin', 'administrator'].includes(user?.role)
+    && canAction(user, 'calendar_view', 'calendar_edit');
+  const reserveMode = Boolean(appointmentForm.reserve_booking);
   
   // Ref для актуальной формы (избегаем устаревших данных в async-замыканиях)
   const appointmentFormRef = useRef(initialAppointmentForm);
@@ -182,6 +188,12 @@ const [sources, setSources] = useState([]);
   // Функция для получения врачей, работающих в выбранном кабинете
   const fetchAvailableDoctors = async (date, time = null, roomId = null) => {
     const requestId = ++doctorRequestRef.current;
+    if (appointmentFormRef.current?.reserve_booking) {
+      setAvailableDoctors(doctors);
+      setScheduleMessage('');
+      setLoadingDoctors(false);
+      return;
+    }
     const isCurrent = () => requestId === doctorRequestRef.current;
     setScheduleMessage('');
 
@@ -456,7 +468,7 @@ if (timeSchedule) {
       setAvailableDoctors(doctors);
     }
     return () => { doctorRequestRef.current += 1; };
-  }, [show, appointmentForm?.appointment_date, appointmentForm?.appointment_time, appointmentForm?.room_id, doctors]);
+  }, [show, appointmentForm?.appointment_date, appointmentForm?.appointment_time, appointmentForm?.room_id, appointmentForm?.reserve_booking, doctors]);
 
   // Поиск пациентов
   const handlePatientSearch = (searchTerm) => {
@@ -948,6 +960,10 @@ const handleCreateNewPatient = async (e) => {
     let payload;
     try {
       const base = { ...appointmentForm };
+      if (reserveMode && !base.room_id) {
+        setSubmitError('Выберите кабинет для резервной записи');
+        return;
+      }
       const hasDeposit = Boolean(base.deposit_type) && Number(base.deposit) > 0;
       const unchangedOldDeposit = Boolean(editingItem) && !editingItem.payment_type_id &&
         editingItem.deposit_type === base.deposit_type && Number(editingItem.deposit) === Number(base.deposit) &&
@@ -1285,6 +1301,14 @@ const handleCreateNewPatient = async (e) => {
           )}
 
           {/* Дата, время начала, длительность (по умолчанию 30 мин) и время окончания */}
+          {(canReserveBooking || reserveMode) && <div className="rounded-md border border-curai-border p-3">
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <input type="checkbox" checked={reserveMode} disabled={!canReserveBooking}
+                onChange={e => setAppointmentForm(prev => ({ ...prev, reserve_booking: e.target.checked, doctor_id: '' }))} />
+              Резервная запись
+            </label>
+            {reserveMode && <p className="text-xs text-curai-muted mt-1">Для врача без графика на выбранную дату. Укажите свободный кабинет и время вручную.</p>}
+          </div>}
           <AppointmentTimeFields
             appointmentForm={appointmentForm}
             onDateChange={handleDateChange}
@@ -1302,6 +1326,7 @@ const handleCreateNewPatient = async (e) => {
               Кабинет <span className="text-curai-muted text-xs">(опционально)</span>
             </label>
             <select
+              required={reserveMode}
               value={appointmentForm.room_id || ''}
               onChange={(e) => handleRoomChange(e.target.value)}
               className={inputClasses}
@@ -1479,7 +1504,7 @@ const handleCreateNewPatient = async (e) => {
                       ...(depositType ? {} : { payment_type_id: '', payment_type_name: '' }) });
                     setSubmitError('');
                   }}
-                  className={selectClasses} disabled={submitting} {...documentPermissionProps(user, 'calendar_view', 'calendar_edit')}>
+                  className={selectClasses} disabled={submitting || editingItem?.status === 'cancelled'} {...documentPermissionProps(user, 'calendar_view', 'calendar_edit')}>
                   <option value="">Без депозита</option>
                   <option value="fixed">Фиксированная сумма</option>
                   <option value="percent">Процент от стоимости</option>
@@ -1494,7 +1519,7 @@ const handleCreateNewPatient = async (e) => {
                     placeholder={appointmentForm.deposit_type === 'percent' ? '0-100' : '0'}
                     value={appointmentForm.deposit ?? ''}
                     onChange={event => setAppointmentForm({ ...appointmentForm, deposit: event.target.value })}
-                    className={inputClasses} disabled={submitting} {...documentPermissionProps(user, 'calendar_view', 'calendar_edit')} />
+                    className={inputClasses} disabled={submitting || editingItem?.status === 'cancelled'} {...documentPermissionProps(user, 'calendar_view', 'calendar_edit')} />
                 </label>
               )}
               {appointmentForm.deposit_type && Number(appointmentForm.deposit) > 0 && (
@@ -1505,13 +1530,14 @@ const handleCreateNewPatient = async (e) => {
                   )}
                   <PaymentMethodOptions title="Способ оплаты депозита *" paymentTypes={paymentTypes}
                     loading={loadingPaymentTypes} value={appointmentForm.payment_type_id}
-                    disabled={submitting || Boolean(documentPermissionProps(user, 'calendar_view', 'calendar_edit').disabled)}
+                    disabled={submitting || editingItem?.status === 'cancelled' || Boolean(documentPermissionProps(user, 'calendar_view', 'calendar_edit').disabled)}
                     onChange={option => {
                       setSubmitError('');
                       setAppointmentForm({ ...appointmentForm, payment_type_id: option.id, payment_type_name: option.name });
                     }} />
                 </div>
               )}
+              <BookingDepositRefund appointment={editingItem} user={user} onRecorded={onRefundRecorded}/>
             </div>
           </div>
 

@@ -22,6 +22,7 @@ import { useIinBirthDate } from '../../hooks/useIinBirthDate';
 import { formatPatientPhone } from '../../utils/patientPhone';
 import { patientOriginLabel, visiblePatientNotes } from '../../utils/patientOrigin';
 import LeadAttributionFields from '../crm/leads/LeadAttributionFields';
+import { PatientBookingRefunds } from './appointment/BookingDepositRefund';
 
 const PatientModal = ({
   user,
@@ -1240,6 +1241,7 @@ onUpdate={(updatedPlan) => {
               </p>
             </div>
 
+            <PatientBookingRefunds patientId={editingItem.id} user={user} onRecorded={async () => { await fetchTreatmentPlans(); refreshTreatmentPlans(); }}/>
             <AppointmentsSchedule patientId={editingItem.id} onUpdate={async () => {
               await fetchTreatmentPlans();
               refreshTreatmentPlans();

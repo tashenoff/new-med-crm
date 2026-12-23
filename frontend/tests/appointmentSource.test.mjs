@@ -37,10 +37,15 @@ async function mount(t, options = {}) {
     form: { patient_id: 'a', appointment_date: '2026-10-21', appointment_time: '10:00', end_time: '10:30', doctor_id: 'doc', room_id: 'room', ...options.form } };
   const globals = { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage,
     IS_REACT_ACT_ENVIRONMENT: true, alert: message => assert.fail(message), fetch: async (input, init) => {
-      const url = new URL(input); f.requests.push({ path: url.pathname, method: init?.method || 'GET' });
+      const url = new URL(input); f.requests.push({ path: url.pathname, method: init?.method || 'GET', body: options.reserve && init?.body ? JSON.parse(init.body) : undefined });
       assert.equal(url.origin, 'https://fixture.invalid');
       let data = [];
-      if (url.pathname === '/api/crm/sources/') {
+      if (options.reserve && url.pathname === '/api/rooms') {
+        data = [{id:'room',name:'Free room'}];
+      } else if (options.reserve && url.pathname === '/api/appointments/resolve-time') {
+        const body = JSON.parse(init.body);
+        data = {appointment_time:body.appointment_time,end_time:body.end_time,appointment_date:body.appointment_date};
+      } else if (url.pathname === '/api/crm/sources/') {
         if (options.sourceGate) await options.sourceGate.promise;
         const all = options.sources || catalog; const skip = Number(url.searchParams.get('skip') || 0); data = all.slice(skip, skip + 100);
       } else if (/^\/api\/patients\/[^/]+$/.test(url.pathname)) {
@@ -59,7 +64,7 @@ async function mount(t, options = {}) {
   const root = createRoot(document.getElementById('root'));
   let show = true;
   const render = () => root.render(React.createElement(Modal, { user: options.user || {permissions: ['calendar_view', 'calendar_edit']}, show, onClose() {}, appointmentForm: f.form,
-    patients: f.patients, doctors: [], editingItem: options.editing || null, hideAddPlanForm: true,
+    patients: f.patients, doctors: options.doctors || [], allowReserveBooking: Boolean(options.reserve), editingItem: options.editing || null, hideAddPlanForm: true,
     setAppointmentForm: form => { f.form = form; }, onSave: async data => { f.saved.push(data); } }));
   t.after(async () => {
     await act(async () => root.unmount()); dom.window.close(); console.log = log;
@@ -192,4 +197,26 @@ test('reopen preserves appointment-specific archived method/campaign and unknown
   assert.equal(document.querySelector('[aria-label="Способ обращения"]').value,'retired');
   assert.equal(document.querySelector('[aria-label="Кампания обращения"]').value,'retired-campaign');
   await h.reopen();assert.equal(h.f.form.channel_id,'retired');
+});
+
+test('calendar admin can choose an unscheduled doctor and manually book a reserve slot', async t => {
+  const h = await mount(t, {reserve:true,user:{role:'administrator',permissions:['calendar_view','calendar_edit']},
+    doctors:[{id:'off',full_name:'Off duty doctor',specialty:'Fixture'}],form:{doctor_id:''}});
+  const toggle = [...document.querySelectorAll('label')].find(e=>e.textContent.includes('Резервная запись')).querySelector('input');
+  assert.equal(toggle.checked,false);
+  await act(async()=>toggle.click());
+  const doctor = [...document.querySelectorAll('select')].find(e=>[...e.options].some(o=>o.value==='off'));
+  assert.ok(doctor);
+  await h.setControl(doctor,'off');
+  await act(async()=>{ await new Promise(r=>setTimeout(r,250)); });
+  assert.equal(h.f.requests.find(r=>r.path==='/api/appointments/resolve-time'&&r.body?.reserve_booking)?.body.doctor_id,'off');
+  await h.submit();
+  assert.equal(h.f.saved[0].reserve_booking,true);
+  assert.equal(h.f.saved[0].room_id,'room');
+  assert.equal(h.f.saved[0].appointment_time,'10:00');
+});
+
+test('reserve control is not exposed to a non-admin calendar editor', async t => {
+  await mount(t,{reserve:true,user:{role:'doctor',permissions:['calendar_view','calendar_edit']}});
+  assert.equal([...document.querySelectorAll('label')].some(e=>e.textContent.includes('Резервная запись')),false);
 });

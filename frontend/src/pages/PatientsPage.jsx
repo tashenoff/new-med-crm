@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { usePatients } from '../hooks/usePatients';
 import { useGlobalRefresh } from '../hooks/useGlobalRefresh';
 import { useModal } from '../context/ModalContext';
 import PatientsView from '../components/patients/PatientsView';
 import PatientBonusWidget from '../components/loyalty/PatientBonusWidget';
+import { doctorId, doctorSpecialties } from '../components/calendar/utils/calendarFilters.js';
 
 const PatientsPage = ({ user }) => {
   // Data hook
@@ -44,15 +45,68 @@ const PatientsPage = ({ user }) => {
   const [planStatusFilter, setPlanStatusFilter] = useState('all'); // all, closed, open
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [doctorFilter, setDoctorFilter] = useState('');
+  const [specialtyFilter, setSpecialtyFilter] = useState('');
+  const [filterDoctors, setFilterDoctors] = useState([]);
+  const [doctorFiltersLoading, setDoctorFiltersLoading] = useState(true);
+  const [doctorFiltersError, setDoctorFiltersError] = useState(false);
+  const [doctorFiltersRetry, setDoctorFiltersRetry] = useState(0);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState(null);
   const [patientsTreatmentPlans, setPatientsTreatmentPlans] = useState({});
+
+  const filters = useMemo(() => ({
+    search: searchTerm,
+    is_returning: filterType,
+    date_from: dateFrom,
+    date_to: dateTo,
+    plan_status: planStatusFilter,
+    doctor_id: doctorFilter,
+    specialty: specialtyFilter,
+  }), [searchTerm, filterType, dateFrom, dateTo, planStatusFilter, doctorFilter, specialtyFilter]);
+  const filtersRef = useRef(filters);
+  filtersRef.current = filters;
+
+  // Reuse the minimal doctor lookup authorized for patients_view, not the payroll-visible directory.
+  useEffect(() => {
+    const controller = new AbortController();
+    setDoctorFiltersLoading(true);
+    setDoctorFiltersError(false);
+    const API = import.meta.env.VITE_BACKEND_URL;
+    fetch(API + '/api/lookups/doctors', {
+      headers: { Authorization: 'Bearer ' + localStorage.getItem('token') },
+      signal: controller.signal,
+    }).then(async response => {
+      if (!response.ok) throw new Error('Doctor lookup failed');
+      const doctors = await response.json();
+      if (!Array.isArray(doctors)) throw new Error('Invalid doctor lookup');
+      if (!controller.signal.aborted) setFilterDoctors(doctors.filter(doctor => doctorId(doctor)));
+    }).catch(() => {
+      if (!controller.signal.aborted) setDoctorFiltersError(true);
+    }).finally(() => {
+      if (!controller.signal.aborted) setDoctorFiltersLoading(false);
+    });
+    return () => controller.abort();
+  }, [doctorFiltersRetry, refreshTriggers.doctors]);
+
+  const changeSpecialty = value => {
+    setSpecialtyFilter(value);
+    // Keep a selected doctor when they have the new specialty; otherwise reset only that incompatible filter.
+    setDoctorFilter(selected => !value || !selected || filterDoctors.some(doctor =>
+      doctorId(doctor) === selected && doctorSpecialties(doctor).includes(value)) ? selected : '');
+  };
+
+  const plansRequestRef = useRef(0);
 
   // Форма пациента теперь управляется через ModalContext
 
   // Загрузка планов лечения для всех пациентов
   const fetchAllTreatmentPlans = async () => {
-    if (!patientsHook.patients || patientsHook.patients.length === 0) return;
+    const requestId = ++plansRequestRef.current;
+    if (!patientsHook.patients || patientsHook.patients.length === 0) {
+      setPatientsTreatmentPlans({});
+      return;
+    }
     
     const API = import.meta.env.VITE_BACKEND_URL;
     const token = localStorage.getItem('token');
@@ -76,26 +130,17 @@ const PatientsPage = ({ user }) => {
       }
     }
     
-    setPatientsTreatmentPlans(plansMap);
+    if (plansRequestRef.current === requestId) setPatientsTreatmentPlans(plansMap);
   };
 
   // Загрузка данных при монтировании и при изменении фильтров
   useEffect(() => {
-    const filters = {
-      search: searchTerm,
-      is_returning: filterType,
-      date_from: dateFrom,
-      date_to: dateTo,
-      plan_status: planStatusFilter
-    };
-    patientsHook.fetchPatients(filters);
-  }, [searchTerm, filterType, dateFrom, dateTo, planStatusFilter, patientsHook.fetchPatients]);
+    patientsHook.fetchPatients(filters).catch(() => setErrorMessage('Не удалось загрузить пациентов'));
+  }, [filters, refreshTriggers.patients, patientsHook.fetchPatients]);
 
   // Загрузка планов лечения после загрузки пациентов
   useEffect(() => {
-    if (patientsHook.patients.length > 0) {
-      fetchAllTreatmentPlans();
-    }
+    fetchAllTreatmentPlans();
   }, [patientsHook.patients]);
 
   // Слушаем глобальный триггер для обновления планов лечения
@@ -106,18 +151,6 @@ const PatientsPage = ({ user }) => {
     }
   }, [refreshTriggers.treatmentPlans, patientsHook.patients.length]);
 
-  // Слушаем глобальные триггеры для обновления данных
-  useEffect(() => {
-    console.log('🔄 Получен триггер обновления пациентов, перезагружаем список');
-    const filters = {
-      search: searchTerm,
-      is_returning: filterType,
-      date_from: dateFrom,
-      date_to: dateTo,
-      plan_status: planStatusFilter
-    };
-    patientsHook.fetchPatients(filters);
-  }, [refreshTriggers.patients, searchTerm, filterType, dateFrom, dateTo, planStatusFilter, patientsHook.fetchPatients]);
 
   // Автоматическое скрытие ошибок через 5 секунд
   useEffect(() => {
@@ -210,7 +243,7 @@ const PatientsPage = ({ user }) => {
         result = await patientsHook.createPatient(dataToCreate);
         if (result.success && patientSessionRef.current === session) {
           // Обновляем список пациентов после создания
-          await patientsHook.fetchPatients();
+          await patientsHook.fetchPatients(filtersRef.current);
           // Показываем уведомление о создании медкарты
           setErrorMessage(`✅ Пациент создан успешно! Медицинская карта создана автоматически.`);
           setTimeout(() => setErrorMessage(null), 3000); // Убираем через 3 секунды
@@ -222,7 +255,7 @@ const PatientsPage = ({ user }) => {
       }
 
       // Обновляем список пациентов после обновления
-      await patientsHook.fetchPatients();
+      await patientsHook.fetchPatients(filtersRef.current);
       if (patientSessionRef.current === session) {
         patientSessionRef.current = null;
         closeModal('patient');
@@ -248,8 +281,7 @@ const PatientsPage = ({ user }) => {
         }
 
         // Обновляем список пациентов после удаления
-        await patientsHook.fetchPatients();
-        setSearchTerm('');
+        await patientsHook.fetchPatients(filtersRef.current);
         console.log('Patient deleted successfully');
       } catch (error) {
         console.error('Error deleting patient:', error);
@@ -318,6 +350,15 @@ const PatientsPage = ({ user }) => {
         setDateFrom={setDateFrom}
         dateTo={dateTo}
         setDateTo={setDateTo}
+        loading={patientsHook.loading}
+        doctors={filterDoctors}
+        doctorFiltersLoading={doctorFiltersLoading}
+        doctorFiltersError={doctorFiltersError}
+        onDoctorFiltersRetry={() => setDoctorFiltersRetry(value => value + 1)}
+        doctorFilter={doctorFilter}
+        setDoctorFilter={setDoctorFilter}
+        specialtyFilter={specialtyFilter}
+        setSpecialtyFilter={changeSpecialty}
         onAddPatient={handleAddPatient}
         onEditPatient={handleEditPatient}
         onDeletePatient={handleDeletePatient}

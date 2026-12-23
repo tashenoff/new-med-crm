@@ -5,6 +5,7 @@ import PagePanel from '../common/PagePanel';
 import { formatPatientPhone } from '../../utils/patientPhone';
 import { patientOriginLabel, visiblePatientNotes } from '../../utils/patientOrigin';
 import { firstAcquisitionLabel } from '../../utils/attribution';
+import { doctorId, doctorSpecialties } from '../calendar/utils/calendarFilters.js';
 
 const PatientsView = ({
   user,
@@ -21,12 +22,24 @@ const PatientsView = ({
   setDateFrom,
   dateTo,
   setDateTo,
+  loading = false,
+  doctors = [],
+  doctorFiltersLoading = false,
+  doctorFiltersError = false,
+  onDoctorFiltersRetry,
+  doctorFilter = '',
+  setDoctorFilter = () => {},
+  specialtyFilter = '',
+  setSpecialtyFilter = () => {},
   onAddPatient,
   onEditPatient,
   canManage 
 }) => {
   // Источники (каналы привлечения)
   const [sources, setSources] = useState([]);
+  const specialties = [...new Set(doctors.flatMap(doctorSpecialties))].sort((a, b) => a.localeCompare(b, 'ru'));
+  const eligibleDoctors = doctors.filter(doctor => !specialtyFilter || doctorSpecialties(doctor).includes(specialtyFilter))
+    .sort((a, b) => (a.full_name || a.name || '').localeCompare(b.full_name || b.name || '', 'ru'));
   
   // Загрузка источников
   useEffect(() => {
@@ -146,7 +159,7 @@ const PatientsView = ({
             </div>
 
             {/* Фильтры в одной строке */}
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
               {/* Фильтр по типу пациента */}
               <div>
                 <label className="block text-sm font-medium text-curai-ink mb-1">
@@ -205,10 +218,41 @@ const PatientsView = ({
                   className="w-full px-4 py-2 border border-curai-control rounded-md focus:ring-2 focus:ring-curai-focus"
                 />
               </div>
+
+              <label className="block text-sm font-medium text-curai-ink">
+                Специальность
+                <select
+                  value={specialtyFilter}
+                  onChange={event => setSpecialtyFilter(event.target.value)}
+                  disabled={doctorFiltersLoading || doctorFiltersError}
+                  className="mt-1 w-full px-4 py-2 border border-curai-control rounded-md focus:ring-2 focus:ring-curai-focus"
+                >
+                  <option value="">Все специальности</option>
+                  {specialties.map(name => <option key={name} value={name}>{name}</option>)}
+                </select>
+              </label>
+              <label className="block text-sm font-medium text-curai-ink">
+                Врач
+                <select
+                  value={doctorFilter}
+                  onChange={event => setDoctorFilter(event.target.value)}
+                  disabled={doctorFiltersLoading || doctorFiltersError}
+                  className="mt-1 w-full px-4 py-2 border border-curai-control rounded-md focus:ring-2 focus:ring-curai-focus"
+                >
+                  <option value="">Все врачи</option>
+                  {eligibleDoctors.map(doctor => <option key={doctorId(doctor)} value={doctorId(doctor)}>
+                    {doctor.full_name || doctor.name} {doctorSpecialties(doctor).length ? '(' + doctorSpecialties(doctor).join(', ') + ')' : ''}
+                  </option>)}
+                </select>
+              </label>
             </div>
+            {doctorFiltersError && <div role="alert" className="text-sm text-curai-negative">
+              Не удалось загрузить список врачей.
+              <button type="button" className="ml-2 underline" onClick={onDoctorFiltersRetry}>Повторить</button>
+            </div>}
 
             {/* Кнопка очистки фильтров */}
-            {(filterType !== 'all' || planStatusFilter !== 'all' || dateFrom || dateTo || searchTerm) && (
+            {(filterType !== 'all' || planStatusFilter !== 'all' || dateFrom || dateTo || searchTerm || doctorFilter || specialtyFilter) && (
               <div className="flex justify-end">
                 <button
                   onClick={() => {
@@ -217,6 +261,8 @@ const PatientsView = ({
                     if (setPlanStatusFilter) setPlanStatusFilter('all');
                     setDateFrom('');
                     setDateTo('');
+                    setSpecialtyFilter('');
+                    setDoctorFilter('');
                   }}
                   className="px-4 py-2 text-sm text-curai-muted hover:text-curai-ink border border-curai-control rounded-md hover:bg-curai-subtle "
                 >
@@ -228,7 +274,9 @@ const PatientsView = ({
 
           {/* Список пациентов */}
           <div className="curai-page-panel-table overflow-hidden rounded-b-md">
-            {filteredPatients.length === 0 ? (
+            {loading ? (
+              <div role="status" className="text-center py-8 text-curai-muted">Загрузка пациентов…</div>
+            ) : filteredPatients.length === 0 ? (
               <div className="text-center py-8 text-curai-muted">
                 <p>Пациенты не найдены</p>
               </div>

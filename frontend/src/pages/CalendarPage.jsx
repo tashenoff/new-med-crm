@@ -10,6 +10,7 @@ import CalendarView from '../components/calendar/CalendarView';
 import NewCalendar from '../components/calendar/NewCalendar';
 import DoctorCashbackWidget from '../components/loyalty/DoctorCashbackWidget';
 import PatientBonusWidget from '../components/loyalty/PatientBonusWidget';
+import { canRefundBooking } from '../components/modals/appointment/BookingDepositRefund';
 
 const CalendarPage = ({ user }) => {
   const [currentDate, setCurrentDate] = useState(new Date());
@@ -144,9 +145,11 @@ const CalendarPage = ({ user }) => {
       loading,
       errorMessage: null,
       onSave: handleSaveAppointment,
+      onRefundRecorded: () => appointmentsHook.fetchAppointments(),
       onCreatePatient: handleCreatePatientFromAppointment,
       appointments: appointmentsHook.appointments,
       enableConsultations: true,
+      allowReserveBooking: true,
       hideAddPlanForm: true // Скрываем форму добавления плана лечения в календаре
     });
   };
@@ -199,9 +202,11 @@ const CalendarPage = ({ user }) => {
       loading,
       errorMessage: null,
       onSave: handleSaveAppointment,
+      onRefundRecorded: () => appointmentsHook.fetchAppointments(),
       onCreatePatient: handleCreatePatientFromAppointment,
       appointments: appointmentsHook.appointments,
       enableConsultations: true,
+      allowReserveBooking: true,
       hideAddPlanForm: true // Скрываем форму добавления плана лечения в календаре
     };
     
@@ -212,6 +217,7 @@ const CalendarPage = ({ user }) => {
     const appointmentForm = {
       patient_id: appointment.patient_id,
       doctor_id: appointment.doctor_id,
+      reserve_booking: Boolean(appointment.reserve_booking),
       room_id: appointment.room_id || '',
       appointment_date: appointment.appointment_date,
       appointment_time: appointment.appointment_time,
@@ -254,9 +260,11 @@ const CalendarPage = ({ user }) => {
       loading,
       errorMessage: null,
       onSave: handleSaveAppointment,
+      onRefundRecorded: () => appointmentsHook.fetchAppointments(),
       onCreatePatient: handleCreatePatientFromAppointment,
       appointments: appointmentsHook.appointments,
       enableConsultations: true,
+      allowReserveBooking: true,
       hideAddPlanForm: true // Скрываем форму добавления плана лечения в календаре
     };
     
@@ -325,7 +333,11 @@ const CalendarPage = ({ user }) => {
         await appointmentsHook.fetchAppointments();
       }
       
-      closeModal('appointment');
+      if (savedBooking?.status === 'cancelled' && editingItem?.status !== 'cancelled' && Number(savedBooking.deposit) > 0 && !savedBooking.deposit_refunded_kzt && canRefundBooking(user)) {
+        handleEditAppointment({ ...editingItem, ...savedBooking });
+      } else {
+        closeModal('appointment');
+      }
       return savedBooking;
     } catch (error) {
       console.error('Error saving appointment:', error);
@@ -349,6 +361,10 @@ const CalendarPage = ({ user }) => {
         }
         
         console.log('Appointment archived successfully');
+        if (Number(result.data?.deposit) > 0 && !result.data?.deposit_refunded_kzt && canRefundBooking(user)) {
+          const original = appointmentsHook.appointments.find(a => (a.id || a._id) === id);
+          handleEditAppointment({ ...original, ...result.data });
+        }
       } catch (error) {
         console.error('Error archiving appointment:', error);
         setErrorMessage('Ошибка при архивировании записи');
@@ -370,6 +386,10 @@ const CalendarPage = ({ user }) => {
       }
       
       // Если прием завершен, можно добавить дополнительную логику
+      if (newStatus === 'cancelled' && Number(result.data?.deposit) > 0 && !result.data?.deposit_refunded_kzt && canRefundBooking(user)) {
+        const original = appointmentsHook.appointments.find(a => (a.id || a._id) === appointmentId);
+        handleEditAppointment({ ...original, ...result.data });
+      }
       if (newStatus === 'completed') {
         console.log('✅ Прием завершен');
       }

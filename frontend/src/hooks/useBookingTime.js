@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 const selectionKey = form => JSON.stringify([
   form.doctor_id, form.room_id || '', form.appointment_date,
-  form.appointment_time, form.end_time || '', form.complex_id || ''
+  form.appointment_time, form.end_time || '', form.complex_id || '', Boolean(form.reserve_booking)
 ]);
 
 // All three entry points use AppointmentModal. Resolve against fresh server
@@ -43,7 +43,7 @@ export function useBookingTime({ show, editing, form, update, api }) {
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token')}` },
           body: JSON.stringify({ doctor_id: form.doctor_id, room_id: form.room_id || null,
             appointment_date: form.appointment_date, appointment_time: form.appointment_time,
-            end_time: form.end_time || null, complex_id: form.complex_id || null })
+            end_time: form.end_time || null, complex_id: form.complex_id || null, reserve_booking: Boolean(form.reserve_booking) })
         });
         const data = await response.json();
         if (!active) return;

@@ -1,82 +1,121 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
-import React, { act } from 'react';
-import { build } from 'esbuild';
-import { JSDOM } from 'jsdom';
-import { scheduleErrorMessage } from '../src/components/doctors/scheduleValidation.js';
+import {createRequire} from 'node:module';
+import {fileURLToPath} from 'node:url';
+import React,{act} from 'react';
+import {build} from 'esbuild';
+import {JSDOM} from 'jsdom';
+import {scheduleErrorMessage} from '../src/components/doctors/scheduleValidation.js';
+import {schedulesForDate} from '../src/components/calendar/utils/monthlySchedules.js';
 const bootstrap=new JSDOM('<html><body></body></html>');globalThis.window=bootstrap.window;globalThis.document=bootstrap.window.document;
 const {createRoot}=await import('react-dom/client');delete globalThis.window;delete globalThis.document;bootstrap.window.close();
 const compiled=await build({entryPoints:[fileURLToPath(new URL('../src/components/doctors/DoctorSchedule.js',import.meta.url))],bundle:true,write:false,platform:'node',format:'cjs',external:['react','react-dom'],loader:{'.js':'jsx'},define:{'import.meta.env':'{"VITE_BACKEND_URL":"https://fixture.invalid"}'}});
 const module={exports:{}};new Function('require','module','exports',compiled.outputFiles[0].text)(createRequire(import.meta.url),module,module.exports);
-async function mount(t,writeError,{ canEdit=true, monthlyError=null }={}){
- const dom=new JSDOM('<div id="root"></div>',{url:'https://fixture.invalid'}),previous=new Map(),writes=[],timers=[],monthly=[];
+const days=(from,to)=>Array.from({length:(Date.parse(to)-Date.parse(from))/86400000+1},(_,i)=>new Date(Date.parse(from)+i*86400000).toISOString().slice(0,10));
+
+async function mount(t,{canEdit=true,writeError=null}={}){
+ const dom=new JSDOM('<div id="root"></div>',{url:'https://fixture.invalid'}),previous=new Map(),writes=[],reads=[];
  let saved=null;
  const globals={window:dom.window,document:dom.window.document,Event:dom.window.Event,localStorage:dom.window.localStorage,IS_REACT_ACT_ENVIRONMENT:true,fetch:async(url,options={})=>{
-   if(String(url).includes('/schedule-month')){
+   const u=new URL(String(url));
+   if(u.pathname.endsWith('/schedule-period')){
      if(options.method==='PUT'){
-       const data=JSON.parse(options.body);monthly.push(data);
-       if(monthlyError) return{ok:false,json:async()=>({detail:monthlyError})};
+       const data=JSON.parse(options.body);writes.push(data);
+       if(writeError)return{ok:false,json:async()=>({detail:writeError})};
        saved={...data,revision:data.revision+1};
+       return{ok:true,json:async()=>saved};
      }
-     return{ok:true,json:async()=>saved||{revision:0,shifts:null}};
+     const from=u.searchParams.get('date_from'),to=u.searchParams.get('date_to');
+     reads.push([u.pathname,from,to]);
+     const byDate=Object.fromEntries((saved?.days||[]).map(day=>[day.date,day.shifts]));
+     return{ok:true,json:async()=>({revision:saved?.revision||0,days:days(from,to).map(date=>({date,shifts:byDate[date]||[]}))})};
    }
-   if(options.method==='POST'){writes.push(JSON.parse(options.body));return{ok:!writeError,json:async()=>writeError?{detail:writeError}:{}};}
-   return{ok:true,json:async()=>String(url).includes('check-room-availability')?{is_available:true,conflicts:[]}:String(url).endsWith('/rooms')?[{id:'room',name:'Fixture room'}]:[]};
- },setTimeout:(fn,ms)=>{const id=setTimeoutNative(fn,ms);timers.push(id);return id;}};
- const setTimeoutNative=globalThis.setTimeout;
+   assert.ok(u.pathname.endsWith('/rooms-with-schedule'),u.pathname);
+   return{ok:true,json:async()=>[{id:'room',name:'Fixture room',schedule:[],calendar_shifts:[],calendar_overrides:[]}]};
+ }};
  for(const[k,v]of Object.entries(globals)){previous.set(k,Object.getOwnPropertyDescriptor(globalThis,k));Object.defineProperty(globalThis,k,{configurable:true,writable:true,value:v});}
  const root=createRoot(document.getElementById('root'));await act(async()=>root.render(React.createElement(module.exports.default,{doctors:[{id:'doctor',is_active:true,full_name:'Fixture doctor'}],canEdit,user:{permissions:['calendar_view','calendar_edit','calendar_delete']}})));
- t.after(async()=>{await act(async()=>root.unmount());timers.forEach(clearTimeout);dom.window.close();for(const[k,d]of previous){if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k];}});
+ t.after(async()=>{await act(async()=>root.unmount());dom.window.close();for(const[k,d]of previous){if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k];}});
  const button=label=>[...document.querySelectorAll('button')].find(e=>e.textContent.trim()===label);
- return {writes,monthly,button,click:async(label)=>{const b=button(label);assert.ok(b,label);await act(async()=>b.click());},select:async(el,value)=>act(async()=>{Object.getOwnPropertyDescriptor(dom.window.HTMLSelectElement.prototype,'value').set.call(el,value);el.dispatchEvent(new dom.window.Event('change',{bubbles:true}));})};
+ return {writes,reads,button,click:async(label)=>{const b=button(label);assert.ok(b,label);await act(async()=>b.click());},
+   select:async(el,value)=>act(async()=>{Object.getOwnPropertyDescriptor(dom.window.HTMLSelectElement.prototype,'value').set.call(el,value);el.dispatchEvent(new dom.window.Event('change',{bubbles:true}));}),
+   input:async(el,value)=>act(async()=>{Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype,'value').set.call(el,value);el.dispatchEvent(new dom.window.Event('input',{bubbles:true}));el.dispatchEvent(new dom.window.Event('change',{bubbles:true}));})};
 }
-test('single-day creation blocks a missing room inline, then sends the selected room',async t=>{
- const ui=await mount(t);await ui.click('+ График врача');await ui.select(document.querySelector('[role="dialog"] select'),'doctor');
- await ui.click('Добавить');assert.equal(ui.writes.length,0);assert.match(document.querySelector('#doctor-schedule-room-error').textContent,/Выберите кабинет/);
- const room=document.querySelector('#doctor-schedule-room');assert.ok(room.required);await ui.select(room,'room');await ui.click('Добавить');assert.equal(ui.writes.length,1);assert.equal(ui.writes[0].room_id,'room');
-});
-test('weekly creation blocks all days without a room, then includes one for every selected day',async t=>{
- const ui=await mount(t);await ui.click('📅 На неделю');await ui.select(document.querySelector('[role="dialog"] select'),'doctor');await ui.click('Пн-Пт');await ui.click('Сохранить (5 дн.)');
- assert.equal(ui.writes.length,0);assert.match(document.querySelector('#doctor-week-room-error').textContent,/Выберите кабинет/);
- await ui.select(document.querySelector('select[aria-label="Кабинет"]'),'room');await ui.click('Сохранить (5 дн.)');assert.equal(ui.writes.length,5);assert.deepEqual(ui.writes.map(w=>w.day_of_week),[0,1,2,3,4]);assert.ok(ui.writes.every(w=>w.room_id==='room'));
-});
-test('structured validation errors stay readable in the open creation dialog',async t=>{
- const ui=await mount(t,[{loc:['body','room_id'],msg:'Выберите действующий кабинет'}]);await ui.click('+ График врача');await ui.select(document.querySelector('[role="dialog"] select'),'doctor');await ui.select(document.querySelector('#doctor-schedule-room'),'room');await ui.click('Добавить');
- assert.match(document.querySelector('[role="dialog"]').textContent,/Выберите действующий кабинет/);assert.doesNotMatch(document.body.textContent,/\[object Object\]/);
-});
-test('error formatter supports FastAPI arrays and nested details',()=>{
- assert.equal(scheduleErrorMessage([{msg:'First'},{detail:{message:'Second'}}]),'First; Second');assert.equal(scheduleErrorMessage({unexpected:true}),'');
+
+test('one schedule button, doctor name opens the same editor already selected',async t=>{
+ const ui=await mount(t);
+ assert.ok(ui.button('+ График врача'));
+ assert.equal(ui.button('На месяц'),undefined);
+ assert.equal(ui.button('+ График на день'),undefined);
+ await ui.click('Fixture doctor');
+ const dialog=document.querySelector('[role=dialog]');
+ assert.equal(dialog.querySelector('select[aria-label="Врач"]').value,'doctor');
+ assert.ok(ui.reads[0][0].includes('/doctor/schedule-period'));
 });
 
-test('monthly mode saves date, room and hours, and reopens that saved date',async t=>{
- const ui=await mount(t);await ui.click('На месяц');
- const dialog=document.querySelector('[role="dialog"]');
- await ui.select(dialog.querySelector('select'),'doctor');
- const month=dialog.querySelector('input[type=month]').value;
- assert.match(month,/^20[0-9]{2}-[0-9]{2}$/);
- await ui.select(dialog.querySelector('fieldset select'),'room');
- const first=dialog.querySelector('[aria-label="'+month+'-01"]');
- await act(async()=>first.click());
- await ui.click('Сохранить (1 дн.)');
- assert.deepEqual(ui.monthly,[{month,revision:0,shifts:[{room_id:'room',start_time:'09:00',end_time:'18:00',date:month+'-01'}]}]);
+test('one form selects arbitrary cross-month dates and blocks missing room before applying template',async t=>{
+ const ui=await mount(t);await ui.click('+ График врача');
+ const dialog=document.querySelector('[role=dialog]');
+ await ui.select(dialog.querySelector('select[aria-label="Врач"]'),'doctor');
+ // Change end first so the intermediate range remains valid.
+ await ui.input(dialog.querySelector('[aria-label="По дату"]'),'2027-02-10');
+ await ui.input(dialog.querySelector('[aria-label="С даты"]'),'2027-01-20');
+ await ui.click('Заполнить период');
+ assert.match(dialog.querySelector('[role=alert]').textContent,/Выберите кабинет/);
  assert.equal(ui.writes.length,0);
- await ui.click('На месяц');await ui.select(document.querySelector('[role="dialog"] select'),'doctor');
- assert.equal(document.querySelector('[aria-label="'+month+'-01"]').getAttribute('aria-pressed'),'true');
+ await ui.select(dialog.querySelector('[aria-label="Кабинет шаблона"]'),'room');
+ await ui.click('Заполнить период');
+ await ui.click('Сохранить график');
+ assert.equal(ui.writes.length,1);
+ const saved=ui.writes[0];
+ assert.equal(saved.date_from,'2027-01-20');assert.equal(saved.date_to,'2027-02-10');
+ assert.equal(saved.days.length,22);
+ assert.equal(saved.days[0].date,'2027-01-20');
+ assert.equal(saved.days.at(-1).date,'2027-02-10');
+ for(const day of saved.days){
+  const weekday=new Date(day.date+'T00:00:00Z').getUTCDay();
+  assert.equal(day.shifts.length,weekday>=1&&weekday<=5?1:0);
+  if(day.shifts.length)assert.equal(day.shifts[0].room_id,'room');
+ }
 });
-test('monthly mode keeps its draft after a conflict',async t=>{
- const ui=await mount(t,null,{monthlyError:'Кабинет уже занят'});
- await ui.click('На месяц');const dialog=document.querySelector('[role="dialog"]');
- await ui.select(dialog.querySelector('select'),'doctor');
- await ui.select(dialog.querySelector('fieldset select'),'room');
- const first=dialog.querySelector('[aria-pressed=false]');await act(async()=>first.click());
- await ui.click('Сохранить (1 дн.)');
- assert.match(dialog.querySelector('[role=alert]').textContent,/Кабинет уже занят/);
- assert.equal(first.getAttribute('aria-pressed'),'true');
+
+test('year and three-month choices stay in same form, reload selected doctor on save',async t=>{
+ const ui=await mount(t);await ui.click('Fixture doctor');
+ const dialog=document.querySelector('[role=dialog]');
+ const from=dialog.querySelector('[aria-label="С даты"]').value;
+ await ui.click('3 месяца');
+ const end3=dialog.querySelector('[aria-label="По дату"]').value;
+ assert.ok(days(from,end3).length>=89&&days(from,end3).length<=92);
+ await ui.click('Год');
+ const endYear=dialog.querySelector('[aria-label="По дату"]').value;
+ assert.ok([365,366].includes(days(from,endYear).length));
+ await ui.select(dialog.querySelector('[aria-label="Кабинет шаблона"]'),'room');await ui.click('Заполнить период');
+ await ui.click('Сохранить график');
+ assert.equal(ui.writes[0].days.length,days(from,endYear).length);
+ await ui.click('Fixture doctor');
+ assert.ok(document.querySelector('[role=dialog] select[aria-label="Врач"]').value==='doctor');
 });
-test('users without edit rights cannot open the monthly or weekly editor',async t=>{
- const ui=await mount(t,null,{canEdit:false});
- assert.equal(ui.button('На месяц'),undefined);
- assert.equal(ui.button('📅 На неделю'),undefined);
+test('server conflict keeps edited range, readable validation error and draft',async t=>{
+ const ui=await mount(t,{writeError:[{loc:['body','days'],msg:'Кабинет уже занят'}]});await ui.click('Fixture doctor');
+ const dialog=document.querySelector('[role=dialog]');
+ await ui.select(dialog.querySelector('[aria-label="Кабинет шаблона"]'),'room');await ui.click('Заполнить период');
+ await ui.click('Сохранить график');assert.match(dialog.querySelector('[role=alert]').textContent,/Кабинет уже занят/);
+ assert.ok(dialog.querySelector('input[type=checkbox][checked]')||[...dialog.querySelectorAll('input[type=checkbox]')].some(el=>el.checked));
+ assert.doesNotMatch(document.body.textContent,/\[object Object\]/);
+});
+test('users without edit rights have no creation or doctor edit action',async t=>{
+ const ui=await mount(t,{canEdit:false});
+ assert.equal(ui.button('+ График врача'),undefined);
+ assert.equal(ui.button('Fixture doctor'),undefined);
+});
+test('error formatter supports FastAPI arrays and nested details',()=>{
+ assert.equal(scheduleErrorMessage([{msg:'First'},{detail:{message:'Second'}}]),'First; Second');
+ assert.equal(scheduleErrorMessage({unexpected:true}),'');
+});
+test('calendar partial date override removes weekly only for exact day and retains other Wednesdays',()=>{
+ const weekly={doctor_id:'doctor',day_of_week:2,start_time:'09:00',end_time:'12:00'};
+ const room={schedule:[weekly],calendar_overrides:[{month:'2027-01',date:'2027-01-20',doctor_ids:['doctor']}],calendar_shifts:[]};
+ assert.deepEqual(schedulesForDate(room,'2027-01-13'),[weekly]);
+ assert.deepEqual(schedulesForDate(room,'2027-01-20'),[]);
+ assert.deepEqual(schedulesForDate(room,'2027-01-27'),[weekly]);
 });

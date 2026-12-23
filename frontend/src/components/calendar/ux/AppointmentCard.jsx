@@ -106,7 +106,7 @@ const AppointmentCard = ({
   // Reserve space for both detail rows before allowing extra text.
   const allowTwoPatientLines = cardHeight >= 72;
   const showReason = Boolean(appointment.reason) && cardHeight >= 76;
-  const cardLabel = [patientName, doctorName, timeRange, appointment.reason].filter(Boolean).join('; ');
+  const cardLabel = [patientName, doctorName, timeRange, appointment.reserve_booking && "Резервная запись", appointment.reason].filter(Boolean).join('; ');
 
   // Возможные статусы
   const STATUSES = APPOINTMENT_STATUSES;
@@ -241,7 +241,7 @@ const AppointmentCard = ({
             allowTwoPatientLines ? 'line-clamp-2 break-words' : 'truncate'
           }`}
         >
-          {patientName}
+          {appointment.reserve_booking && <span title="Резервная запись" className="mr-1 font-bold text-amber-700">Р</span>}{patientName}
         </div>
 
         <div className="flex min-w-0 shrink-0 items-center gap-1 text-[11px] leading-[14px]">

@@ -15,6 +15,7 @@ const paymentKinds = {
   appointment_deposit: 'Депозит при записи',
   historical_deposit: 'Депозит из старого журнала',
   deposit_correction: 'Корректировка депозита',
+  appointment_deposit_refund: 'Возврат предоплаты',
 };
 const control = 'block w-full rounded-md border border-curai-control bg-curai-surface p-2 text-sm text-curai-ink focus:ring-2 focus:ring-curai-focus';
 const cell = 'px-2 py-3 sm:px-4';
@@ -39,6 +40,12 @@ function DailyTotals({ totals }) {
       )}
       {typeof totals.clinic_received_minor === 'number' && (
         <p>По всей клинике: <strong>{money.format(totals.clinic_received_minor / 100)}</strong></p>
+      )}
+      {totals.refunded_minor > 0 && (
+        <div className="space-y-1">
+          <p>Возвращено за день: <strong>{money.format(totals.refunded_minor / 100)}</strong></p>
+          <ul className="flex flex-wrap gap-x-5">{totals.refund_methods?.map(method => <li key={method.id}>{method.name}: {money.format(method.refunded_minor / 100)}</li>)}</ul>
+        </div>
       )}
       {totals.excluded.length > 0 && (
         <p className="text-xs text-curai-muted">

@@ -21,6 +21,7 @@ test('patient create, edit and reset forms omit API counts without changing the 
     'setErrorMessage', 'closeModal', 'console', 'setTimeout',
     `const patientSessionRef = { current: null };
      const patientSaveRef = { current: false };
+     const filtersRef = { current: { doctor_id: 'doctor-fixture', specialty: 'Specialty fixture' } };
      ${handlers('openPatientModal', '// UI состояния')}
      ${handlers('handleAddPatient', 'const handleSavePatient =')}
      ${handlers('handleSavePatient', 'const handleDeletePatient =')}
@@ -32,7 +33,7 @@ test('patient create, edit and reset forms omit API counts without changing the 
     {
       createPatient: async data => { creates++; checkCounts(data); return { success: true }; },
       updatePatient: async (id, data) => { updates++; assert.equal(id, patient.id); checkCounts(data); return { success: true }; },
-      fetchPatients: async () => {}
+      fetchPatients: async filters => { assert.equal(filters.doctor_id, 'doctor-fixture'); assert.equal(filters.specialty, 'Specialty fixture'); }
     }, () => {}, () => {}, () => {}, { log() {}, error: assert.fail }, () => {}
   );
   function checkCounts(form) {

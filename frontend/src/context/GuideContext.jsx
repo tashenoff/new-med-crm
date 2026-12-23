@@ -64,7 +64,7 @@ export const GUIDE_STEPS = {
     {
       id: 'doctor-schedule-add-button',
       title: 'Шаг 2: Добавьте график врача',
-      description: 'Нажмите «График врача», чтобы открыть форму для одного дня недели. Для нескольких дней есть отдельная кнопка «На неделю».',
+      description: 'Нажмите «График врача», чтобы открыть единую форму и выбрать любой период. Чтобы редактировать существующий график, нажмите на имя врача.',
       targetSelector: '[data-guide="add-doctor-schedule-btn"]',
       activateOnNext: true,
       nextLabel: 'Открыть форму',
@@ -74,7 +74,7 @@ export const GUIDE_STEPS = {
     {
       id: 'doctor-schedule-fields',
       title: 'Шаг 3: Настройте рабочее время',
-      description: 'Выберите действующего врача, день недели, время начала и окончания работы и кабинет. Кабинет обязателен. При вводе подсказка свернётся.',
+      description: 'Выберите врача, даты с и по, рабочие дни, часы и кабинет. Заполните период по шаблону и при необходимости отредактируйте отдельные даты.',
       targetSelector: '[data-guide="save-doctor-schedule-btn"]',
       targetAncestor: '[data-guide-form="doctor-schedule"]',
       collapseWhenEditing: true,

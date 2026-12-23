@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import axios from 'axios';
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL;
@@ -7,9 +7,11 @@ const API = `${BACKEND_URL}/api`;
 export const usePatients = () => {
   const [patients, setPatients] = useState([]);
   const [loading, setLoading] = useState(false);
+  const latestRequest = useRef(0);
 
   // Получить всех пациентов
   const fetchPatients = useCallback(async (filters = {}) => {
+    const requestId = ++latestRequest.current;
     setLoading(true);
     try {
       const token = localStorage.getItem('token');
@@ -21,6 +23,8 @@ export const usePatients = () => {
       if (filters.date_from) params.append('date_from', filters.date_from);
       if (filters.date_to) params.append('date_to', filters.date_to);
       if (filters.plan_status) params.append('plan_status', filters.plan_status);
+      if (filters.doctor_id) params.append('doctor_id', filters.doctor_id);
+      if (filters.specialty) params.append('specialty', filters.specialty);
       
       const url = `${API}/patients${params.toString() ? '?' + params.toString() : ''}`;
       
@@ -29,12 +33,14 @@ export const usePatients = () => {
           'Authorization': `Bearer ${token}`
         }
       });
-      setPatients(response.data);
+      if (requestId === latestRequest.current) setPatients(response.data);
     } catch (error) {
+      if (requestId !== latestRequest.current) return;
+      setPatients([]);
       console.error('Ошибка при загрузке пациентов:', error);
       throw error;
     } finally {
-      setLoading(false);
+      if (requestId === latestRequest.current) setLoading(false);
     }
   }, []);
 

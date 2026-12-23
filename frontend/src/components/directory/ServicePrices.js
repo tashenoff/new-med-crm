@@ -48,6 +48,11 @@ const ServicePrices = ({ user }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [packagesOnly, setPackagesOnly] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState('');
+  const [selectedPriceIds, setSelectedPriceIds] = useState(() => new Set());
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [bulkNotice, setBulkNotice] = useState('');
+  const canBulkDelete = ['admin', 'super_admin', 'marketer'].includes(user?.role)
+    && canAction(user, 'directory_view', 'directory_delete');
 
   // Modal states
   const [showModal, setShowModal] = useState(false);
@@ -95,6 +100,7 @@ const ServicePrices = ({ user }) => {
       if (response.ok) {
         const data = await response.json();
         setServicePrices(data);
+        setSelectedPriceIds(new Set());
       } else {
         setError('Ошибка при получении списка услуг');
       }
@@ -707,15 +713,77 @@ const ServicePrices = ({ user }) => {
   const totalPages = Math.ceil(filteredServices.length / itemsPerPage);
   const startIndex = (currentPage - 1) * itemsPerPage;
   const paginatedServices = filteredServices.slice(startIndex, startIndex + itemsPerPage);
+  const selectedPrices = filteredServices.filter(price => selectedPriceIds.has(price.id));
+  const allPageSelected = paginatedServices.length > 0 && paginatedServices.every(price => selectedPriceIds.has(price.id));
+  const selectionDisabled = loading || bulkDeleting;
+
+  const togglePriceSelection = (rows, checked) => {
+    setSelectedPriceIds(previous => {
+      const next = new Set(previous);
+      rows.forEach(price => checked ? next.add(price.id) : next.delete(price.id));
+      return next;
+    });
+    setBulkNotice('');
+  };
+
+  // Use the concrete IDs present in the current filtered list, never a broad
+  // specialty-delete predicate. A changed filter starts a fresh selection.
+  const handleBulkDelete = async () => {
+    if (!canBulkDelete || selectionDisabled || !selectedPrices.length) return;
+    if (selectedPrices.length > 5000) {
+      setError('За один раз можно удалить не более 5000 услуг. Уточните фильтр или выбор.');
+      return;
+    }
+    const ids = selectedPrices.map(price => price.id);
+    const preview = selectedPrices.slice(0, 10).map(price => '• ' + price.service_name).join('\n');
+    const rest = ids.length > 10 ? '\n… и ещё ' + (ids.length - 10) : '';
+    if (!window.confirm('Удалить из активного прайса выбранные услуги (' + ids.length + ')?'
+      + (selectedCategory ? '\nСпециальность: ' + selectedCategory : '')
+      + '\n\n' + preview + rest + '\n\nИстория лечения и оплат сохранится.')) return;
+    setBulkDeleting(true);
+    setError('');
+    setBulkNotice('');
+    try {
+      const response = await fetch(API + '/api/service-prices/bulk', {
+        method: 'DELETE',
+        headers: {
+          'Authorization': 'Bearer ' + localStorage.getItem('token'),
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ ids, category: selectedCategory || null })
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        setError(typeof result.detail === 'string' ? result.detail : 'Не удалось удалить выбранные услуги.');
+        if (response.status === 409) {
+          await fetchServicePrices();
+        }
+        return;
+      }
+      setSelectedPriceIds(new Set());
+      setCurrentPage(1);
+      await fetchServicePrices();
+      setBulkNotice('Удалено из прайса: ' + result.deleted_count + ' из ' + ids.length + '.');
+    } catch (error) {
+      setError('Не удалось подтвердить удаление. Обновите прайс перед повторной попыткой.');
+      await fetchServicePrices();
+    } finally {
+      setBulkDeleting(false);
+    }
+  };
 
   // Reset to first page when filters change
   const handleSearchChange = (value) => {
     setSearchQuery(value);
+    setSelectedPriceIds(new Set());
+    setBulkNotice('');
     setCurrentPage(1);
   };
 
   const handleCategoryFilter = (value) => {
     setSelectedCategory(value);
+    setSelectedPriceIds(new Set());
+    setBulkNotice('');
     setCurrentPage(1);
   };
 
@@ -806,6 +874,7 @@ const ServicePrices = ({ user }) => {
             type="text"
             placeholder="Поиск по названию, коду..."
             value={searchQuery}
+            disabled={bulkDeleting}
             onChange={(e) => handleSearchChange(e.target.value)}
             className={inputClasses}
           />
@@ -813,6 +882,8 @@ const ServicePrices = ({ user }) => {
         <div className="w-48">
           <select
             value={selectedCategory}
+            aria-label="Специальность"
+            disabled={bulkDeleting}
             onChange={(e) => handleCategoryFilter(e.target.value)}
             className={selectClasses}
           >
@@ -824,7 +895,8 @@ const ServicePrices = ({ user }) => {
         </div>
         <label className="flex items-center gap-2 text-sm text-curai-ink cursor-pointer select-none">
           <input type="checkbox" checked={packagesOnly}
-            onChange={(e) => { setPackagesOnly(e.target.checked); setCurrentPage(1); }}
+            onChange={(e) => { setPackagesOnly(e.target.checked); setSelectedPriceIds(new Set()); setBulkNotice(''); setCurrentPage(1); }}
+            disabled={bulkDeleting}
             className="accent-blue-600" />
           Показать только пакеты услуг
         </label>
@@ -832,6 +904,27 @@ const ServicePrices = ({ user }) => {
           Найдено: {filteredServices.length} из {servicePrices.length}
         </div>
       </div>
+
+      {canBulkDelete && (
+        <div className="flex flex-wrap items-center gap-3 rounded-md bg-curai-subtle p-3">
+          <span className="text-sm font-medium" aria-live="polite">Выбрано услуг: {selectedPrices.length}</span>
+          <button type="button" className={buttonSecondaryClasses}
+            disabled={selectionDisabled || !filteredServices.length || selectedPrices.length === filteredServices.length}
+            onClick={() => togglePriceSelection(filteredServices, true)}>
+            Выбрать все по фильтру ({filteredServices.length})
+          </button>
+          <button type="button" className={buttonSecondaryClasses}
+            disabled={selectionDisabled || !selectedPrices.length} onClick={() => setSelectedPriceIds(new Set())}>
+            Снять выбор
+          </button>
+          <button type="button" className={buttonDangerClasses}
+            disabled={selectionDisabled || !selectedPrices.length} onClick={handleBulkDelete}
+            {...permissionProps(user, 'directory_view', 'directory_delete')}>
+            {bulkDeleting ? 'Удаление…' : 'Удалить выбранные'}
+          </button>
+        </div>
+      )}
+      {bulkNotice && <p className="text-sm text-curai-ink" role="status">{bulkNotice}</p>}
 
       {loading && (
         <div className="text-center py-4">
@@ -843,6 +936,12 @@ const ServicePrices = ({ user }) => {
         <table className={tableClasses}>
           <thead>
             <tr className={tableHeaderClasses}>
+              {canBulkDelete && <th className="w-12 px-4 py-3">
+                <input type="checkbox" aria-label="Выбрать услуги на странице" checked={allPageSelected}
+                  disabled={selectionDisabled || !paginatedServices.length}
+                  onChange={event => togglePriceSelection(paginatedServices, event.target.checked)}
+                  className="accent-blue-600" />
+              </th>}
               <th className="px-6 py-3 text-left">Название услуги</th>
               <th className="px-6 py-3 text-left">Категория</th>
               <th className="px-6 py-3 text-left">Цена</th>
@@ -852,8 +951,14 @@ const ServicePrices = ({ user }) => {
           </thead>
           <tbody>
             {paginatedServices.map((price) => (
-              <>
-              <tr key={price.id} className={tableRowClasses}>
+              <React.Fragment key={price.id}>
+              <tr className={tableRowClasses}>
+                {canBulkDelete && <td className="w-12 px-4 py-4">
+                  <input type="checkbox" aria-label={'Выбрать услугу: ' + price.service_name}
+                    checked={selectedPriceIds.has(price.id)} disabled={selectionDisabled}
+                    onChange={event => togglePriceSelection([price], event.target.checked)}
+                    className="accent-blue-600" />
+                </td>}
                 <td className="px-6 py-4 font-medium">
                   {price.service_name}
                   {price.service_type === 'complex' && (
@@ -892,7 +997,7 @@ const ServicePrices = ({ user }) => {
               </tr>
               {price.service_type === 'complex' && expandId === price.id && (
                 <tr>
-                  <td colSpan="5" className="px-6 py-3 bg-curai-subtle ">
+                  <td colSpan={canBulkDelete ? 6 : 5} className="px-6 py-3 bg-curai-subtle ">
                     <div className="text-xs text-curai-muted ">
                       <b>Что входит:</b> {price.components && price.components.length
                         ? price.components.map(c => `${c.service_name}${(c.quantity || 1) > 1 ? ' ×' + c.quantity : ''}`).join('; ')
@@ -901,11 +1006,11 @@ const ServicePrices = ({ user }) => {
                   </td>
                 </tr>
               )}
-              </>
+              </React.Fragment>
             ))}
             {paginatedServices.length === 0 && !loading && (
               <tr>
-                <td colSpan="5" className="px-6 py-4 text-center text-curai-muted">
+                <td colSpan={canBulkDelete ? 6 : 5} className="px-6 py-4 text-center text-curai-muted">
                   {searchQuery || selectedCategory ? 'Ничего не найдено' : 'Услуги не добавлены'}
                 </td>
               </tr>
