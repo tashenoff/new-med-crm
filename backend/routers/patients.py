@@ -14,6 +14,7 @@ from models.auth import UserInDB, UserRole
 from database import db
 from services.patient_status import matches_returning_filter, count_completed_appointments
 from services.patient_phone import normalize_patient_phone
+from services.patient_doctor_filter import patient_doctor_condition
 from services.patient_origin import with_patient_origin
 from services.patient_crm_sync import sync_crm_names_from_patient, parse_full_name
 
@@ -156,6 +157,8 @@ async def get_patients(
     date_from: Optional[str] = None,  # Дата начала периода (YYYY-MM-DD)
     date_to: Optional[str] = None,  # Дата окончания периода (YYYY-MM-DD)
     plan_status: Optional[str] = None,  # "all", "closed", "open"
+    doctor_id: Optional[str] = None,
+    specialty: Optional[str] = None,
     current_user: UserInDB = Depends(require_role([UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.DOCTOR]))
 ):
     query = {}
@@ -195,6 +198,10 @@ async def get_patients(
             else:
                 query["created_at"] = date_query
     
+    if doctor_id or specialty:
+        physician_filter = await patient_doctor_condition(db, doctor_id, specialty)
+        query = {"$and": [query, physician_filter]} if query else physician_filter
+
     patients = await db.patients.find(query).sort("created_at", -1).to_list(1000)
     
     # Фильтрация по статусу повторности (только завершённые записи)

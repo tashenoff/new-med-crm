@@ -421,7 +421,8 @@ class TreatmentPlanService:
             appointments = await self.db.appointments.find({
                 "patient_id": plan.get("patient_id"), "deposit": {"$gt": 0}
             }).to_list(None)
-            deposit_balance = sum(appointment.get("deposit", 0) or 0 for appointment in appointments)
+            from routers.appointments import net_appointment_deposit_kzt
+            deposit_balance = sum(float(net_appointment_deposit_kzt(appointment)) for appointment in appointments)
             deposit_balance += plan.get("extra_deposit", 0) or 0
         for index, paid_value in zip(targets, allocations):
             comp = comps[index]

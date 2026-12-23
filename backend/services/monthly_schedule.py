@@ -77,13 +77,14 @@ def visit_interval(visit):
 
 
 def _as_row(doctor_id, shift):
-    return {**shift, "id": f"monthly:{doctor_id}:{shift['date']}",
+    return {**shift, "id": f"monthly:{doctor_id}:{shift['date']}:{shift['start_time']}:{shift['room_id']}",
             "doctor_id": doctor_id, "day_of_week": parse_date(shift["date"]).weekday(),
             "is_active": True}
 
 
-def find_doctor_plan(document, doctor_id):
-    return next((plan for plan in document.get("plans", []) if plan["doctor_id"] == doctor_id), None)
+def find_doctor_plan(document, doctor_id, day=None):
+    return next((plan for plan in document.get("plans", []) if plan["doctor_id"] == doctor_id
+                 and (day is None or "covered_dates" not in plan or day in plan["covered_dates"])), None)
 
 
 async def get_monthly_plan(db, doctor_id, month):
@@ -98,9 +99,8 @@ async def monthly_plans_for_range(db, date_from, date_to):
     lower, upper = parse_date(date_from), parse_date(date_to)
     if upper < lower or (upper - lower).days > 92:
         raise HTTPException(400, "Укажите период не длиннее 93 дней.")
-    return await db.doctor_monthly_schedules.find({
-        "_id": {"$gte": date_from[:7], "$lte": date_to[:7]},
-    }).to_list(None)
+    from services.period_schedule import effective_month_documents
+    return await effective_month_documents(db, date_from, date_to)
 
 
 def monthly_room_info(room_id, documents, date_from, date_to):
@@ -109,7 +109,11 @@ def monthly_room_info(room_id, documents, date_from, date_to):
         override = {"month": doc["_id"], "doctor_ids": []}
         for plan in doc["plans"]:
             doctor_id = plan["doctor_id"]
-            override["doctor_ids"].append(doctor_id)
+            if "covered_dates" in plan:
+                overrides.extend({"month": doc["_id"], "date": day, "doctor_ids": [doctor_id]}
+                                 for day in plan["covered_dates"] if date_from <= day <= date_to)
+            else:
+                override["doctor_ids"].append(doctor_id)
             rows.extend(_as_row(doctor_id, shift) for shift in plan["shifts"]
                         if shift["room_id"] == room_id and date_from <= shift["date"] <= date_to)
         overrides.append(override)
@@ -118,9 +122,11 @@ def monthly_room_info(room_id, documents, date_from, date_to):
 
 async def effective_room_schedule(db, room_id, day, weekly_rows):
     date_str = parse_date(day).isoformat()
-    doc = await db.doctor_monthly_schedules.find_one({"_id": date_str[:7]})
+    from services.period_schedule import load_schedule_month
+    doc = await load_schedule_month(db, date_str)
     rows, overrides = monthly_room_info(room_id, [doc] if doc else [], date_str, date_str)
-    excluded = set(overrides[0]["doctor_ids"]) if overrides else set()
+    excluded = {doctor_id for entry in overrides if not entry.get("date") or entry["date"] == date_str
+                for doctor_id in entry["doctor_ids"]}
     weekday = parse_date(day).weekday()
     return sorted(rows + [row for row in weekly_rows if row["doctor_id"] not in excluded
                           and row["day_of_week"] == weekday], key=lambda row: row["start_time"])
@@ -130,8 +136,9 @@ async def effective_doctor_schedule(db, doctor_id, day, monthly=None):
     """An existing monthly plan owns that month, including its days off."""
     check = parse_date(day)
     if monthly is None:
-        monthly = await db.doctor_monthly_schedules.find_one({"_id": day[:7]}) or {}
-    plan = find_doctor_plan(monthly, doctor_id)
+        from services.period_schedule import load_schedule_month
+        monthly = await load_schedule_month(db, day)
+    plan = find_doctor_plan(monthly, doctor_id, day)
     if plan is not None:
         return [_as_row(doctor_id, shift) for shift in plan["shifts"] if shift["date"] == day]
     return await db.doctor_schedules.find({
@@ -142,14 +149,17 @@ async def effective_doctor_schedule(db, doctor_id, day, monthly=None):
 async def ensure_weekly_room_not_conflicting(db, room_id, doctor_id, weekday, start, end):
     """A new weekly rule must not double-book a room on an already-planned date."""
     today = datetime.now(timezone(timedelta(hours=5))).date()
-    docs = await db.doctor_monthly_schedules.find({"_id": {"$gte": today.strftime("%Y-%m")}}).to_list(None)
+    from services.period_schedule import period_snapshot, merge_monthly_documents
+    base = await db.doctor_monthly_schedules.find({"_id": {"$gte": today.strftime("%Y-%m"), "$lt": "2100-01"}}).to_list(None)
+    snapshot = await period_snapshot(db)
+    months = {doc["_id"] for doc in base} | {day["date"][:7] for plan in snapshot["plans"] for day in plan["days"] if day["date"] >= today.isoformat()}
+    docs = merge_monthly_documents(base, snapshot, months)
     for doc in docs:
-        if any(plan["doctor_id"] == doctor_id for plan in doc["plans"]):
-            continue
         for plan in doc["plans"]:
             for shift in plan["shifts"]:
                 day = parse_date(shift["date"])
-                if (day >= today and day.weekday() == weekday and shift["room_id"] == room_id
+                if (not find_doctor_plan(doc, doctor_id, shift["date"]) and plan["doctor_id"] != doctor_id
+                    and day >= today and day.weekday() == weekday and shift["room_id"] == room_id
                     and start < shift["end_time"] and shift["start_time"] < end):
                     raise HTTPException(409, f"{day:%d.%m.%Y}: кабинет занят по месячному графику.")
 
@@ -169,6 +179,12 @@ async def save_monthly_plan(db, doctor_id, request):
     doc = await collection.find_one({"_id": request.month})
     if request.revision != (doc or {}).get("revision", 0):
         raise HTTPException(409, "График уже изменили. Загрузите его заново.")
+    from services.period_schedule import period_snapshot, merge_monthly_documents
+    overlay = await period_snapshot(db)
+    if any(plan["doctor_id"] == doctor_id and any(day["date"].startswith(request.month + "-") for day in plan["days"]) for plan in overlay["plans"]):
+        raise HTTPException(409, "Use the date-range schedule editor for this doctor and month")
+    merged = merge_monthly_documents([doc] if doc else [], overlay, {request.month})
+    effective_doc = merged[0] if merged else {}
     plans = (doc or {}).get("plans", [])
     others = [plan for plan in plans if plan["doctor_id"] != doctor_id]
     shifts = None if request.shifts is None else []
@@ -205,13 +221,12 @@ async def save_monthly_plan(db, doctor_id, request):
 
     rooms = sorted({row["room_id"] for row in new_rows if row.get("room_id")})
     weekly = await db.room_schedules.find({"room_id": {"$in": rooms}, "is_active": True}).to_list(None) if rooms else []
-    overridden = {plan["doctor_id"] for plan in plans} | {doctor_id}
-    monthly_other = [shift for plan in others for shift in plan["shifts"] if shift["room_id"] in rooms]
+    monthly_other = [shift for plan in effective_doc.get("plans", []) if plan["doctor_id"] != doctor_id for shift in plan["shifts"] if shift["room_id"] in rooms]
     for row in new_rows:
         room_id = row.get("room_id")
         day = parse_date(row["date"])
         if room_id and (any(
-            r["room_id"] == room_id and r["doctor_id"] not in overridden and r["day_of_week"] == day.weekday()
+            r["room_id"] == room_id and r["doctor_id"] != doctor_id and find_doctor_plan(effective_doc, r["doctor_id"], row["date"]) is None and r["day_of_week"] == day.weekday()
             and row["start_time"] < r["end_time"] and r["start_time"] < row["end_time"] for r in weekly
         ) or any(
             r["room_id"] == room_id and r["date"] == row["date"]

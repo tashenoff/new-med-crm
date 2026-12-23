@@ -2,9 +2,12 @@ from crm.services.funnel_journal import FunnelLeadCollection
 from services.attribution import checked_attribution, dimensions
 from services.appointment_status_policy import guard_appointment_status
 from services.appointment_scheduling import validate_booking, needs_booking_validation, resolve_booking_time
-from services.monthly_schedule import effective_doctor_schedule
+from services.monthly_schedule import effective_doctor_schedule, find_doctor_plan
+from services.period_schedule import load_schedule_month
 from services.service_report_operations import deposit_report_event
 from services.deposit_payment import deposit_payment_fields
+from services.booking_deposit_refund import refunded_amount
+from permission_policy import has_permission
 from fastapi import APIRouter, HTTPException, Depends, status
 from pydantic import BaseModel
 from typing import List, Optional, Union
@@ -52,7 +55,15 @@ class AppointmentStatusUpdate(BaseModel):
     notes: Optional[str] = None
 
 
+def require_reserve_booking_access(user):
+    if user.role not in (UserRole.SUPER_ADMIN, UserRole.ADMIN, UserRole.ADMINISTRATOR) or not (
+        has_permission(user, "calendar_view") and has_permission(user, "calendar_edit")
+    ):
+        raise HTTPException(403, "Недостаточно прав для резервной записи")
+
+
 class BookingTimeRequest(BaseModel):
+    reserve_booking: bool = False
     doctor_id: str
     room_id: Optional[str] = None
     appointment_date: str
@@ -66,6 +77,8 @@ async def resolve_new_booking_time(booking: BookingTimeRequest,
     current_user: UserInDB = Depends(get_current_active_user),
     db: AsyncIOMotorDatabase = Depends(get_database)):
     """Read-only preview shared by calendar, CRM and WhatsApp booking forms."""
+    if booking.reserve_booking:
+        require_reserve_booking_access(current_user)
     resolved = await resolve_booking_time(db, booking.model_dump())
     return {key: resolved.get(key) for key in ("appointment_date", "appointment_time", "end_time")}
 
@@ -79,6 +92,14 @@ def appointment_deposit_kzt(appointment):
         amount = (money(appointment.get("price"), "appointment price") * amount / 100).quantize(
             money("0.01", "cent"), rounding="ROUND_HALF_UP")
     return amount
+
+
+def net_appointment_deposit_kzt(appointment):
+    gross = appointment_deposit_kzt(appointment) if appointment.get("deposit") else money(0, "zero")
+    net = gross - refunded_amount(appointment)
+    if net < 0:
+        raise HTTPException(409, "Refund exceeds stored original receipt")
+    return net
 
 
 def appointment_assignments(plans, appointment_id):
@@ -136,19 +157,20 @@ async def reserve_appointment_deposit(db, source_query, appointment_id, plan_id,
             if claim["plan_id"] in assigned and assigned[claim["plan_id"]] != amount:
                 raise HTTPException(409, "Appointment reservation conflicts with immutable history")
             assigned[claim["plan_id"]] = amount
-        available = appointment_deposit_kzt(source) - sum(assigned.values(), money(0, "zero"))
+        available = net_appointment_deposit_kzt(source) - sum(assigned.values(), money(0, "zero"))
         if available < 0 or len({claim["plan_id"] for claim in claims}) != len(claims):
             raise HTTPException(409, "Appointment deposit reservations exceed actual receipt")
         previous = next((claim for claim in claims if claim["plan_id"] == plan_id), None)
         if previous:
             return money(previous["amount_kzt"], "reserved appointment deposit")
-        if plan_id in assigned:
+        if plan_id in assigned or source.get("status") == AppointmentStatus.CANCELLED:
             return money(0, "zero")
         amount = min(requested, available)
         if not amount:
             return amount
         query = dict(source_query, deposit=source.get("deposit"), deposit_type=source.get("deposit_type"),
-                     price=source.get("price"), treatment_plan_deposit_claims=source.get("treatment_plan_deposit_claims"))
+                     price=source.get("price"), treatment_plan_deposit_claims=source.get("treatment_plan_deposit_claims"),
+                     deposit_refunded_kzt=source.get("deposit_refunded_kzt"), status=source.get("status"))
         result = await db.appointments.update_one(query, {"$set": {
             "treatment_plan_deposit_claims": claims + [dict(plan_id=plan_id, amount_kzt=float(amount))]}})
         if result.matched_count:
@@ -196,7 +218,7 @@ async def apply_deposit_to_treatment_plans(patient_id: str, deposit_amount: floa
                 await release_unfunded_archived_claim(db, source_query, appointment_id, archived)
         assignments_by_plan = appointment_assignments(active_plans, appointment_id)
         assigned = sum(assignments_by_plan.values(), money(0, "zero"))
-        remaining_deposit = money(deposit_amount, "appointment deposit") - assigned
+        remaining_deposit = net_appointment_deposit_kzt(source) - assigned
         if remaining_deposit < 0:
             raise HTTPException(409, "Appointment deposit is smaller than its immutable assignments")
 
@@ -419,6 +441,11 @@ async def create_appointment(
     db: AsyncIOMotorDatabase = Depends(get_database)
 ):
 
+    if appointment.reserve_booking:
+        require_reserve_booking_access(current_user)
+        if not appointment.room_id:
+            raise HTTPException(400, "Выберите кабинет для резервной записи")
+
     # Check if patient exists
     # Пациенты могут иметь поле id, или быть старыми без id (только _id)
     try:
@@ -473,8 +500,8 @@ async def create_appointment(
             appointment_datetime = None
         if appointment_datetime is not None:
             day = appointment_datetime.date().isoformat()
-            monthly = await db.doctor_monthly_schedules.find_one({"_id": day[:7]}) or {}
-            if any(p["doctor_id"] == appointment.doctor_id for p in monthly.get("plans", [])):
+            monthly = await load_schedule_month(db, day)
+            if find_doctor_plan(monthly, appointment.doctor_id, day) is not None:
                 rows = await effective_doctor_schedule(db, appointment.doctor_id, day, monthly)
                 room_sched = rows[0] if rows else None
             else:
@@ -752,6 +779,8 @@ async def get_appointments(
                     "price": {"$ifNull": ["$price", 0]},
                     "deposit_type": {"$ifNull": ["$deposit_type", None]},
                     "deposit": {"$ifNull": ["$deposit", None]},
+                    "reserve_booking": {"$ifNull": ["$reserve_booking", False]},
+                    "deposit_refunded_kzt": {"$ifNull": ["$deposit_refunded_kzt", 0]},
                     "payment_type_id": {"$ifNull": ["$payment_type_id", None]},
                     "payment_type_name": {"$ifNull": ["$payment_type_name", None]},
                     "source": {"$ifNull": ["$source", None]},
@@ -865,6 +894,8 @@ async def get_appointment(
                 "price": {"$ifNull": ["$price", None]},
                 "deposit_type": {"$ifNull": ["$deposit_type", None]},
                 "deposit": {"$ifNull": ["$deposit", None]},
+                    "reserve_booking": {"$ifNull": ["$reserve_booking", False]},
+                    "deposit_refunded_kzt": {"$ifNull": ["$deposit_refunded_kzt", 0]},
                 "payment_type_id": {"$ifNull": ["$payment_type_id", None]},
                 "payment_type_name": {"$ifNull": ["$payment_type_name", None]},
                 "source": {"$ifNull": ["$source", None]},
@@ -952,7 +983,12 @@ async def update_appointment(
     receipt_fields = ("patient_id", "deposit", "deposit_type", "price", "payment_type_id")
     receipt_changed = any(key in update_dict and update_dict[key] != existing.get(key)
                           for key in receipt_fields)
-    query = {"id": appointment_id}
+    # Never undo a recorded return through a normal booking edit.
+    if refunded_amount(existing) and (receipt_changed or prospective.get("status") != AppointmentStatus.CANCELLED):
+        raise HTTPException(409, "Refunded booking is immutable; create a new appointment")
+    if had_deposit and receipt_changed and (existing.get("status") == AppointmentStatus.CANCELLED or prospective.get("status") == AppointmentStatus.CANCELLED):
+        raise HTTPException(409, "Use the dedicated booking refund instead of editing a cancelled receipt")
+    query = {"id": appointment_id, "deposit_refunded_kzt": existing.get("deposit_refunded_kzt")}
     if receipt_changed:
         await reject_assigned_appointment_edit(db, existing)
         query.update({key: existing.get(key) for key in receipt_fields})
@@ -970,6 +1006,8 @@ async def update_appointment(
     
     prospective = {**existing, **update_dict}
     if needs_booking_validation(existing, prospective):
+        if prospective.get("reserve_booking") or bool(existing.get("reserve_booking")) != bool(prospective.get("reserve_booking")):
+            require_reserve_booking_access(current_user)
         await validate_booking(db, prospective, appointment_id)
 
     operation = {"$set": update_dict}
@@ -1032,15 +1070,19 @@ async def update_appointment_status(
     if not existing:
         raise HTTPException(status_code=404, detail="Appointment not found")
 
+    if refunded_amount(existing) and status_update.status != AppointmentStatus.CANCELLED:
+        raise HTTPException(409, "Refunded booking cannot be reopened; create a new appointment")
     prospective = {**existing, "status": status_update.status}
     if needs_booking_validation(existing, prospective):
+        if prospective.get("reserve_booking") or bool(existing.get("reserve_booking")) != bool(prospective.get("reserve_booking")):
+            require_reserve_booking_access(current_user)
         await validate_booking(db, prospective, appointment_id)
     guard_appointment_status(existing, status_update.status)
     update_dict = status_update.model_dump(exclude_none=True)
     update_dict["updated_at"] = datetime.utcnow()
 
     result = await db.appointments.update_one(
-        {"id": appointment_id},
+        {"id": appointment_id, "deposit_refunded_kzt": existing.get("deposit_refunded_kzt")},
         {"$set": update_dict}
     )
 
@@ -1071,6 +1113,98 @@ async def update_appointment_status(
     return Appointment(**updated_appointment)
 
 
+class BookingRefundRequest(BaseModel):
+    amount_kzt: float
+    payment_type_id: str
+
+
+def require_booking_refund_access(user):
+    if (user.role not in (UserRole.ADMIN, UserRole.ADMINISTRATOR, UserRole.SUPER_ADMIN)
+            or not getattr(user, "id", None)
+            or not all(has_permission(user, key) for key in ("calendar_view", "calendar_edit", "patients_view"))):
+        raise HTTPException(403, "No permission to record a booking refund")
+
+
+async def booking_refund_quote(db, appointment):
+    if appointment.get("status") != AppointmentStatus.CANCELLED:
+        raise HTTPException(409, "Сначала сохраните отмену записи.")
+    gross = appointment_deposit_kzt(appointment) if appointment.get("deposit") else money(0, "zero")
+    already = refunded_amount(appointment)
+    if already:
+        event = next(e for e in appointment["deposit_report_events"] if e["kind"] == "appointment_deposit_refund")
+        return {"received_kzt": float(gross), "refundable_kzt": 0, "refunded_kzt": float(already),
+                "refund": event, "payment_type_id": appointment.get("payment_type_id")}
+    plans = await db.treatment_plans.find({"patient_id": appointment["patient_id"]}).to_list(None)
+    assigned = appointment_assignments(plans, appointment["id"])
+    claims = appointment.get("treatment_plan_deposit_claims") or []
+    for claim in claims:
+        key = claim.get("plan_id")
+        if not key or assigned.get(key) != money(claim.get("amount_kzt"), "deposit reservation"):
+            raise HTTPException(409, "Есть незавершённое зачисление предоплаты. Сначала завершите финансовую операцию.")
+    if len({c["plan_id"] for c in claims}) != len(claims):
+        raise HTTPException(409, "Conflicting deposit reservations")
+    # Legacy balances may have consumed the booking receipt without source attribution.
+    for plan in plans:
+        if is_ledger_plan(plan):
+            continue
+        legacy = plan.get("appointment_deposit_assignments") or []
+        if (plan.get("deposit_amount") or plan.get("deposit_balance")) and not legacy:
+            raise HTTPException(409, "История старого депозита не позволяет безопасно определить остаток для возврата.")
+        for row in plan.get("services", []):
+            targets = row.get("components", []) if row.get("is_complex") else row.get("sessions", []) if row.get("is_course") and row.get("payment_type") == "per_session" else [row]
+            if any(target.get("paid_from_deposit") for target in targets) and not legacy:
+                raise HTTPException(409, "Предоплата могла быть использована для старого лечения.")
+    assigned_total = sum(assigned.values(), money(0, "zero"))
+    available = net_appointment_deposit_kzt(appointment) - assigned_total
+    if available < 0:
+        raise HTTPException(409, "Appointment assignments exceed original receipt")
+    return {"received_kzt": float(gross), "assigned_kzt": float(assigned_total),
+            "refundable_kzt": float(available), "refunded_kzt": 0,
+            "payment_type_id": appointment.get("payment_type_id")}
+
+
+@appointments_router.get("/{appointment_id}/deposit-refund")
+async def get_booking_refund(appointment_id: str,
+    current_user: UserInDB = Depends(get_current_active_user), db: AsyncIOMotorDatabase = Depends(get_database)):
+    require_booking_refund_access(current_user)
+    source = await db.appointments.find_one({"id": appointment_id})
+    if not source:
+        raise HTTPException(404, "Appointment not found")
+    return await booking_refund_quote(db, source)
+
+
+@appointments_router.post("/{appointment_id}/deposit-refund")
+async def record_booking_refund(appointment_id: str, request: BookingRefundRequest,
+    current_user: UserInDB = Depends(get_current_active_user), db: AsyncIOMotorDatabase = Depends(get_database)):
+    require_booking_refund_access(current_user)
+    source = await db.appointments.find_one({"id": appointment_id})
+    if not source:
+        raise HTTPException(404, "Appointment not found")
+    quote = await booking_refund_quote(db, source)
+    expected = money(request.amount_kzt, "refund amount")
+    if quote["refunded_kzt"]:
+        if expected == money(quote["refunded_kzt"], "refund amount") and request.payment_type_id == quote["refund"]["payment_method_id"]:
+            return quote
+        raise HTTPException(409, "Возврат уже оформлен.")
+    if not expected or expected != money(quote["refundable_kzt"], "available refund"):
+        raise HTTPException(409, "Доступный остаток изменился или уже зачислен в план лечения.")
+    method = await deposit_payment_fields(db, request.payment_type_id)
+    now = datetime.utcnow()
+    event = {"kind": "appointment_deposit_refund", "event_id": str(uuid.uuid4()),
+             "amount_kzt": -float(expected), "occurred_at": now,
+             "recorded_by": current_user.id, "payment_method_id": method["payment_type_id"],
+             "payment_method_name": method["payment_type_name"]}
+    # Single-document CAS races with existing reservation/receipt/edit writers.
+    fields = ("status", "patient_id", "deposit", "deposit_type", "price", "payment_type_id",
+              "deposit_refunded_kzt", "treatment_plan_deposit_claims", "deposit_report_events", "updated_at")
+    result = await db.appointments.update_one({"id": appointment_id, **{key: source.get(key) for key in fields}},
+        {"$set": {"deposit_refunded_kzt": float(expected), "updated_at": now,
+                  "deposit_report_events": (source.get("deposit_report_events") or []) + [event]}})
+    if not result.matched_count:
+        raise HTTPException(409, "Запись изменилась. Обновите данные перед повторным оформлением.")
+    return await booking_refund_quote(db, await db.appointments.find_one({"id": appointment_id}))
+
+
 @appointments_router.delete("/{appointment_id}")
 async def delete_appointment(
     appointment_id: str,
@@ -1080,8 +1214,10 @@ async def delete_appointment(
     existing = await db.appointments.find_one({"id": appointment_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Appointment not found")
+    if refunded_amount(existing):
+        raise HTTPException(409, "Refunded booking financial history cannot be deleted")
     await reject_assigned_appointment_edit(db, existing)
-    query = {"id": appointment_id, "treatment_plan_deposit_claims": existing.get("treatment_plan_deposit_claims")}
+    query = {"id": appointment_id, "treatment_plan_deposit_claims": existing.get("treatment_plan_deposit_claims"), "deposit_refunded_kzt": existing.get("deposit_refunded_kzt")}
     query.update({key: existing.get(key) for key in ("patient_id", "deposit", "deposit_type", "price")})
     result = await db.appointments.delete_one(query)
     if result.deleted_count == 0:

@@ -31,6 +31,7 @@ from services.doctor_service import DoctorService
 from services.monthly_schedule import (
     MonthlyScheduleWrite, ensure_weekly_room_not_conflicting, get_monthly_plan, save_monthly_plan,
 )
+from services.period_schedule import SchedulePeriodWrite, get_period_schedule, save_period_schedule
 from services.salary_service import SalaryService
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
@@ -231,6 +232,18 @@ async def put_doctor_schedule_month(
     current_user: UserInDB = Depends(require_role([UserRole.ADMIN, UserRole.SUPER_ADMIN])),
 ):
     return await save_monthly_plan(db, doctor_id, body)
+
+
+@doctors_router.get("/{doctor_id}/schedule-period")
+async def get_doctor_schedule_period(doctor_id: str, date_from: str, date_to: str,
+    current_user: UserInDB = Depends(get_current_active_user)):
+    return await get_period_schedule(db, doctor_id, date_from, date_to)
+
+
+@doctors_router.put("/{doctor_id}/schedule-period")
+async def put_doctor_schedule_period(doctor_id: str, body: SchedulePeriodWrite,
+    current_user: UserInDB = Depends(require_role([UserRole.ADMIN, UserRole.SUPER_ADMIN]))):
+    return await save_period_schedule(db, doctor_id, body)
 
 
 @doctors_router.put("/{doctor_id}/schedule/{schedule_id}", response_model=DoctorSchedule)

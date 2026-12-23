@@ -125,7 +125,7 @@ class RoomService:
                     room_with_schedule = RoomWithSchedule(
                         **room_data, schedule=schedule_data, calendar_shifts=shifts,
                         calendar_overrides=[
-                            {"month": item["month"], "doctor_ids": [
+                            {"month": item["month"], **({"date":item["date"]} if item.get("date") else {}), "doctor_ids": [
                                 doctor_id for doctor_id in item["doctor_ids"] if doctor_id in weekly_doctor_ids
                             ]} for item in overrides
                         ],

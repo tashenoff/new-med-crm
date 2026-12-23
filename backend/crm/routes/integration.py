@@ -129,6 +129,7 @@ async def get_client_revenue_from_hms(
                 deposit_from_appointments += (price * deposit_value) / 100
             else:
                 deposit_from_appointments += deposit_value
+            deposit_from_appointments -= appointment.get("deposit_refunded_kzt") or 0
         
         # ✅ НОВОЕ: Проверяем также лид (crm_leads) для этого пациента
         # Ищем лид по телефону клиента или по hms_patient_id
@@ -146,6 +147,12 @@ async def get_client_revenue_from_hms(
             })
             if lead:
                 lead_deposit = lead.get("deposit_amount", 0) or 0
+                # A linked lead mirrors a booking receipt, not a second source of money.
+                linked = next((a for a in appointments_with_deposit
+                               if a.get("id") == lead.get("converted_to_appointment_id")), None)
+                if linked and linked.get("deposit_refunded_kzt"):
+                    from routers.appointments import net_appointment_deposit_kzt
+                    lead_deposit = float(net_appointment_deposit_kzt(linked))
         
         # Берём максимальное значение из записей или лида (они должны быть синхронизированы, 
         # но на случай рассинхрона берём большее)

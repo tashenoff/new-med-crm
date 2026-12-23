@@ -141,6 +141,7 @@ class DatedRoomShift(BaseModel):
 
 class MonthlyRoomOverride(BaseModel):
     month: str
+    date: Optional[str] = None
     doctor_ids: List[str]
 
 

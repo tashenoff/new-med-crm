@@ -134,9 +134,15 @@ def incoming_for_day(rows, methods, *, include_price=False):
     groups = {}
     prices = {}
     excluded = {}
+    refunds = {}
     for row in rows:
         token, kind, amount = row["_method_token"], row["kind"], row["_cents"]
         if not is_incoming(row):
+            if kind == "appointment_deposit_refund" and amount < 0:
+                entry = refunds.setdefault(token, {"id": token, "name": methods[token], "refunded_minor": 0, "count": 0})
+                entry["refunded_minor"] -= amount
+                entry["count"] += 1
+                continue
             reason = kind if kind in ("historical_deposit", "deposit_correction") else "unverified_negative"
             entry = excluded.setdefault(reason, {"kind": reason, "count": 0, "amount_minor": 0})
             entry["amount_minor"] += amount
@@ -160,6 +166,8 @@ def incoming_for_day(rows, methods, *, include_price=False):
         ))} if include_price else {}),
         "methods": sorted(groups.values(), key=lambda group: group["name"].casefold()),
         "excluded": sorted(excluded.values(), key=lambda entry: entry["kind"]),
+        "refunded_minor": sum(group["refunded_minor"] for group in refunds.values()),
+        "refund_methods": sorted(refunds.values(), key=lambda group: group["name"].casefold()),
         "received_minor": sum(group["received_minor"] for group in groups.values()),
         "count": sum(group["count"] for group in groups.values()),
     }
@@ -291,7 +299,7 @@ async def load_report(db, *, scope, user_id, year, month, method_id, actor_id, p
         daily["clinic_received_minor"] = clinic["received_minor"]
         daily["clinic_count"] = clinic["count"]
     if day is not None:
-        selected = [row for row in selected if is_incoming(row)]
+        selected = [row for row in selected if is_incoming(row) or row["kind"] == "appointment_deposit_refund"]
     selected.sort(key=lambda row: row["_sort"], reverse=True)
     total = sum(row["_cents"] for row in selected)
     items = selected[(page - 1) * page_size:page * page_size]

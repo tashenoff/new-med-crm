@@ -2,7 +2,8 @@
 from datetime import datetime
 
 from fastapi import HTTPException
-from services.monthly_schedule import effective_doctor_schedule, find_doctor_plan
+from services.monthly_schedule import effective_doctor_schedule, find_doctor_plan, effective_room_schedule, _id_query
+from services.period_schedule import load_schedule_month
 
 
 INACTIVE_STATUSES = ("cancelled", "no_show")
@@ -32,8 +33,26 @@ async def validate_booking(db, appointment, exclude_id=None):
     if end - start < 30:
         raise HTTPException(400, "Минимальная длительность приёма — 30 минут")
     day = appointment["appointment_date"]
-    monthly = await db.doctor_monthly_schedules.find_one({"_id": day[:7]}) or {}
-    if not appointment.get("complex_id") or find_doctor_plan(monthly, appointment["doctor_id"]) is not None:
+    monthly = await load_schedule_month(db, day)
+    if appointment.get("reserve_booking"):
+        doctor = await db.doctors.find_one(_id_query(appointment["doctor_id"]))
+        if not doctor or (doctor.get("id") and doctor["id"] != appointment["doctor_id"]):
+            raise HTTPException(400, "Врач не найден или отключён")
+        schedules = await effective_doctor_schedule(db, appointment["doctor_id"], day, monthly)
+        if schedules:
+            raise HTTPException(400, "Резервная запись доступна только в день без графика врача")
+        room_id = appointment.get("room_id")
+        if not room_id:
+            raise HTTPException(400, "Выберите кабинет для резервной записи")
+        room = await db.rooms.find_one(_id_query(room_id))
+        if not room or (room.get("id") and room["id"] != room_id):
+            raise HTTPException(400, "Кабинет не найден или отключён")
+        weekly = await db.room_schedules.find({"room_id": room_id, "is_active": True}).to_list(None)
+        for shift in await effective_room_schedule(db, room_id, day, weekly):
+            a, z = interval({"appointment_time": shift["start_time"], "end_time": shift["end_time"]})
+            if start < z and a < end:
+                raise HTTPException(409, "Кабинет занят по графику")
+    elif not appointment.get("complex_id") or find_doctor_plan(monthly, appointment["doctor_id"], day) is not None:
         schedules = await effective_doctor_schedule(db, appointment["doctor_id"], day, monthly)
         def fits(schedule):
             shift_start, shift_end = interval({"appointment_time": schedule["start_time"], "end_time": schedule["end_time"]})
@@ -76,13 +95,23 @@ async def resolve_booking_time(db, appointment):
         raise HTTPException(400, "Выберите врача")
     if resolved.get("status") in INACTIVE_STATUSES:
         return resolved
+    if resolved.get("reserve_booking"):
+        # A reserve visit is an explicit manually chosen slot, not auto-shifted.
+        resolved.update(appointment_time=f"{start // 60:02d}:{start % 60:02d}",
+                        end_time=f"{end // 60:02d}:{end % 60:02d}")
+        await validate_booking(db, resolved)
+        return resolved
     date_str = resolved["appointment_date"]
-    monthly = await db.doctor_monthly_schedules.find_one({"_id": date_str[:7]}) or {}
-    planned = find_doctor_plan(monthly, resolved["doctor_id"]) is not None
+    monthly = await load_schedule_month(db, date_str)
+    planned = find_doctor_plan(monthly, resolved["doctor_id"], date_str) is not None
     if planned and not resolved.get("room_id"):
         planned_rows = await effective_doctor_schedule(db, resolved["doctor_id"], date_str, monthly)
         if planned_rows:
-            resolved["room_id"] = planned_rows[0]["room_id"]
+            # With multiple dated shifts, choose the room covering the requested interval.
+            matched = next((row for row in planned_rows if
+                (lambda bounds: bounds[0] <= start < end <= bounds[1])(
+                    interval({"appointment_time":row["start_time"],"end_time":row["end_time"]}))), None)
+            resolved["room_id"] = (matched or planned_rows[0])["room_id"]
     resources = [{"doctor_id": resolved["doctor_id"]}]
     if resolved.get("room_id"):
         resources.append({"room_id": resolved["room_id"]})
@@ -119,5 +148,6 @@ async def resolve_booking_time(db, appointment):
 
 
 def needs_booking_validation(existing, updated):
-    return (any(existing.get(key) != updated.get(key) for key in SCHEDULE_FIELDS)
+    return (bool(existing.get("reserve_booking")) != bool(updated.get("reserve_booking"))
+            or any(existing.get(key) != updated.get(key) for key in SCHEDULE_FIELDS)
             or (existing.get("status") in INACTIVE_STATUSES and updated.get("status") not in INACTIVE_STATUSES))

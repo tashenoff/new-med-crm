@@ -2,10 +2,13 @@
 from decimal import Decimal, ROUND_HALF_UP
 from fastapi import HTTPException
 from services.accounting_ledger_service import money, is_ledger_plan, patient_deposit_balance, advance_balance
+from services.booking_deposit_refund import refunded_amount
 
 
 def patient_funding_summary(appointments, plans):
     sources = {}
+    refunded = Decimal(0)
+    received = Decimal(0)
     for source in appointments:
         identity = source.get('id') or str(source.get('_id', ''))
         amount = money(source.get('deposit') or 0, 'appointment deposit')
@@ -15,8 +18,12 @@ def patient_funding_summary(appointments, plans):
             amount = (money(source.get('price') or 0, 'appointment price') * amount / 100).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
         if identity in sources or (not identity and amount):
             raise HTTPException(409, 'Duplicate or missing appointment deposit source')
-        sources[identity] = amount
-    received = sum(sources.values(), Decimal(0))
+        refund = refunded_amount(source)
+        if refund > amount:
+            raise HTTPException(409, "Refund exceeds appointment receipt")
+        received += amount
+        refunded += refund
+        sources[identity] = amount - refund
     used, advances = Decimal(0), Decimal(0)
     assigned = {}
     known = True
@@ -45,10 +52,11 @@ def patient_funding_summary(appointments, plans):
                 known = False
     if any(amount > sources.get(key, Decimal(0)) for key, amount in assigned.items()):
         raise HTTPException(409, 'Assigned deposits exceed stored appointment receipts')
-    if used > received:
+    if used > received - refunded:
         known = False
     return dict(deposit_received_kzt=float(received), deposit_used_kzt=float(used) if known else None,
-                deposit_available_kzt=float(received-used) if known else None,
+                deposit_available_kzt=float(received-refunded-used) if known else None,
+                deposit_refunded_kzt=float(refunded),
                 advance_available_kzt=float(advances), known=known,
                 detail=None if known else 'Исторические данные не позволяют подтвердить остаток депозита.')
 

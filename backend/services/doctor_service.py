@@ -305,9 +305,10 @@ class DoctorService:
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
         
-        from services.monthly_schedule import effective_doctor_schedule
-        monthly = await self.db.doctor_monthly_schedules.find_one({"_id": appointment_date[:7]}) or {}
-        monthly_ids = [plan["doctor_id"] for plan in monthly.get("plans", [])]
+        from services.monthly_schedule import effective_doctor_schedule, find_doctor_plan
+        from services.period_schedule import load_schedule_month
+        monthly = await load_schedule_month(self.db, appointment_date)
+        monthly_ids = [plan["doctor_id"] for plan in monthly.get("plans", []) if find_doctor_plan(monthly, plan["doctor_id"], appointment_date) is not None]
         # Include doctors whose first schedule is a date-specific monthly plan.
         pipeline = [
             {"$match": {"is_active": True}},

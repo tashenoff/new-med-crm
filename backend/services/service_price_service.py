@@ -153,6 +153,34 @@ class ServicePriceService:
         
         return {"message": "Service price deleted successfully"}
     
+    async def delete_service_prices(self, ids: List[str], category: Optional[str] = None) -> dict:
+        """Deactivate exactly the selected directory prices; keep historical records and snapshots."""
+        if not ids or len(ids) > 5000 or len(set(ids)) != len(ids) or any(not i.strip() for i in ids):
+            raise HTTPException(422, "Выберите от 1 до 5000 уникальных услуг.")
+
+        query = {"id": {"$in": ids}, "is_active": True}
+        if category is not None:
+            query["category"] = category
+        selected = await self.db.service_prices.find(query, {"id": 1, "_id": 0}).to_list(len(ids) + 1)
+        if len(selected) != len(ids) or {row["id"] for row in selected} != set(ids):
+            raise HTTPException(409, "Список услуг изменился. Обновите прайс и повторите выбор.")
+
+        # Do not leave an active package with a component missing from its price list.
+        # The package itself may be part of the same explicit selection.
+        dependency = await self.db.service_prices.find_one({
+            "id": {"$nin": ids}, "is_active": True, "service_type": "complex",
+            "components.service_id": {"$in": ids},
+        }, {"service_name": 1, "_id": 0})
+        if dependency:
+            raise HTTPException(409, f"Одна из услуг входит в активный комплекс «{dependency.get('service_name', '')}». "
+                                     "Сначала измените его состав или включите комплекс в выбор.")
+
+        # No hard delete and no changes to treatment plans, appointments, accounting or specialties.
+        result = await self.db.service_prices.update_many(
+            query, {"$set": {"is_active": False, "updated_at": datetime.utcnow()}}
+        )
+        return {"deleted_count": result.modified_count, "requested_count": len(ids)}
+
     async def get_complex_summary(self, complex_price, components):
         """Retail sum of a complex's components from LIVE directory prices,
         plus the economy (sum - package price). Derived from data, not hardcoded."""

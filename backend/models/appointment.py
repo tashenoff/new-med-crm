@@ -29,6 +29,7 @@ class Appointment(AttributionDimensions):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     patient_id: str
     doctor_id: str
+    reserve_booking: bool = False
     room_id: Optional[str] = None  # ID кабинета
     appointment_date: str  # Store as string in ISO format (YYYY-MM-DD)
     appointment_time: str  # Format: "HH:MM"
@@ -37,6 +38,7 @@ class Appointment(AttributionDimensions):
     deposit_type: Optional[str] = None  # 'percent' или 'fixed'
     deposit: Optional[float] = None  # Deposit amount (предоплата/депозит) - процент или сумма
     payment_type_id: Optional[str] = None  # Способ оплаты депозита из справочника
+    deposit_refunded_kzt: float = 0
     payment_type_name: Optional[str] = None  # Сохранённое название при внесении
     source: Optional[str] = None  # Тип источника (канал привлечения)
     source_id: Optional[str] = None  # ID источника из CRM
@@ -87,6 +89,7 @@ class AppointmentCreate(AttributionDimensions):
     """Model for creating appointment"""
     patient_id: str
     doctor_id: str
+    reserve_booking: bool = False
     room_id: Optional[str] = None
     appointment_date: str  # Accept as string in ISO format (YYYY-MM-DD)
     appointment_time: str
@@ -136,6 +139,7 @@ class AppointmentUpdate(AttributionDimensions):
     """Model for updating appointment"""
     patient_id: Optional[str] = None
     doctor_id: Optional[str] = None
+    reserve_booking: Optional[bool] = None
     room_id: Optional[str] = None
     appointment_date: Optional[str] = None  # Accept as string in ISO format (YYYY-MM-DD)
     appointment_time: Optional[str] = None
@@ -184,6 +188,7 @@ class AppointmentWithDetails(AttributionDimensions):
     id: str
     patient_id: str
     doctor_id: str
+    reserve_booking: bool = False
     room_id: Optional[str] = None
     appointment_date: str  # Return as string in ISO format (YYYY-MM-DD)
     appointment_time: str
@@ -192,6 +197,7 @@ class AppointmentWithDetails(AttributionDimensions):
     deposit_type: Optional[str] = None  # 'percent' или 'fixed'
     deposit: Optional[float]  # Deposit amount (предоплата/депозит) - процент или сумма
     payment_type_id: Optional[str] = None
+    deposit_refunded_kzt: float = 0
     payment_type_name: Optional[str] = None  # Название типа оплаты
     source: Optional[str] = None  # Тип источника (канал привлечения)
     source_id: Optional[str] = None  # ID источника из CRM

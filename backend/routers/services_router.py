@@ -4,6 +4,8 @@ Uses ServicePriceService for business logic
 """
 from fastapi import APIRouter, HTTPException, Depends, status, Query, Response
 from services.consultation_archive import ACTIVE_CONSULTATION_PLAN
+from pydantic import BaseModel, Field
+from permission_policy import has_permission
 from typing import List, Optional
 from datetime import date, datetime
 
@@ -101,6 +103,23 @@ async def update_service_price(
 ):
     """Update service price"""
     return await service.update_service_price(price_id, service_price_update)
+
+
+class ServicePricesBulkDelete(BaseModel):
+    ids: List[str] = Field(min_length=1, max_length=5000)
+    category: Optional[str] = None
+
+
+@services_api_router.delete("/service-prices/bulk")
+async def delete_service_prices(
+    selection: ServicePricesBulkDelete,
+    current_user: UserInDB = Depends(require_role([UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.MARKETER])),
+    service: ServicePriceService = Depends(get_service_price_service)
+):
+    """Deactivate explicitly selected prices using the existing directory-delete grant."""
+    if not all(has_permission(current_user, key) for key in ("directory_view", "directory_delete")):
+        raise HTTPException(403, "Permission denied")
+    return await service.delete_service_prices(selection.ids, selection.category)
 
 
 @services_api_router.delete("/service-prices/{price_id}")
