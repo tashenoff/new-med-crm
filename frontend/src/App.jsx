@@ -60,9 +60,12 @@ import { useApi } from './hooks/useApi';
 import { materialsApi } from './api/materials';
 import { GlobalRefreshProvider, useGlobalRefresh } from './hooks/useGlobalRefresh';
 import { ThemeProvider } from './hooks/useTheme';
-import { GuideProvider, useGuide } from './context/GuideContext';
+import { GuideProvider } from './context/GuideContext';
+import { AppLoading } from './components/common/LoadingIndicator';
 import { GuideTourModal, GuideTour } from './components/guide';
 import './App.css';
+
+const HelpCenter = React.lazy(() => import('./features/help/HelpCenter'));
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
@@ -326,6 +329,7 @@ function ClinicApp() {
             sidebarOpen={sidebarOpen}
             activeSection={activeSection}
             onNavigate={handleTabChange}
+            onOpenHelp={() => navigate("/help", { state: { returnTo: location.pathname + location.search } })}
             setActiveSection={handleSectionChange}
           />
 
@@ -444,8 +448,10 @@ function ClinicApp() {
 function AppContent() {
   const [isLogin, setIsLogin] = useState(true);
   const { user } = useAuth();
+  const location = useLocation();
+  const isHelp = /^\/help(?:\/|$)/.test(location.pathname);
 
-  return <SessionGate>{user ? <ClinicApp /> : isLogin ? (
+  return <SessionGate>{user ? (isHelp ? <React.Suspense fallback={<AppLoading />}><HelpCenter user={user} /></React.Suspense> : <ClinicApp />) : isLogin ? (
       <LoginForm onSwitchToRegister={() => setIsLogin(false)} />
     ) : (
       <RegisterForm onSwitchToLogin={() => setIsLogin(true)} />

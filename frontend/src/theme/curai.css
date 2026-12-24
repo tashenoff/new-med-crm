@@ -96,3 +96,8 @@
 }
 @media (max-width: 767px) { .curai-workspace-tabs { display: none; } .curai-navbar-actions .curai-user { display: none; } }
 @media (prefers-reduced-motion: reduce) { .curai-workspace-content, .curai-sidebar { transition: none; } }
+
+/* Labeled help entry in the existing toolbar; help content CSS loads only on /help. */
+.curai-navbar-help { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; white-space: nowrap; color: var(--curai-color-blue); }
+.curai-navbar-help .curai-icon { width: 18px; height: 18px; }
+@media (max-width: 480px) { .curai-navbar-help { padding: 0 7px; } .curai-navbar-help span { font-size: 11px; } }
