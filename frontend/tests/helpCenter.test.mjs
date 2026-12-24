@@ -48,3 +48,11 @@ test('refund article describes the actual cancellation flow and accounting limit
   assert.match(topic.note,/не переводит их автоматически/);
   assert.ok(topic.steps.some(step=>step.includes('Доступно к возврату')));
 });
+
+test('complex treatment guide covers package configuration, scheduling, execution and payment', () => {
+  const topic=resolveHelpLocation('/help/hms/complexes',helpTopics).topic;
+  assert.ok(topic);assert.equal(topic.images.length,7);assert.equal(topic.route,'/patients');
+  assert.ok(filterTopics(helpTopics,'комплексы лечения').some(t=>t.id==='complexes'));
+  for(const phrase of ['Состав комплекса','Весь комплекс одним специалистом','Добавить в план','Отметить','Оплатить всё']) assert.ok(topic.steps.some(step=>step.includes(phrase)),phrase);
+  assert.match(topic.note,/Доли услуг уже входят в цену комплекса/);
+});
