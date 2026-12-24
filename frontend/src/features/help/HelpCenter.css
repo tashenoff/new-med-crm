@@ -126,10 +126,17 @@
 .help-footer{display:flex;justify-content:space-between;gap:15px;max-width:1410px;margin:auto;padding:18px 30px 24px;border-top:1px solid var(--curai-color-border);font-size:12px;color:var(--curai-color-muted)}
 @media(max-width:1050px){.help-main{padding:24px 20px 36px}.help-hero{padding:34px}.help-hero-mark{display:none}.help-layout{grid-template-columns:235px minmax(0,1fr);gap:15px}.help-content .help-topic-grid{grid-template-columns:1fr}}
 @media(max-width:700px){.help-topbar{padding:10px 13px;gap:10px;min-height:58px}.help-brand{gap:8px}.help-wordmark{font-size:23px}.help-top-title{font-size:12px}.help-top-divider{height:20px}.help-top-actions{gap:5px}.help-ghost{padding:8px}.help-ghost span{display:none}.help-back{padding:8px 9px;gap:5px;font-size:12px!important;min-height:36px}.help-main{padding:15px 12px 28px}.help-hero{padding:23px 18px;min-height:0}.help-hero h1{font-size:31px}.help-hero p{font-size:14px}.help-hero .help-search{margin-top:18px}.help-hero .help-search input{font-size:13px}.help-category-grid,.help-topic-grid,.help-gallery{grid-template-columns:1fr}.help-category-card{padding:19px;min-height:0}.help-category-card h2{font-size:20px}.help-section{margin-top:26px}.help-section-title{align-items:flex-start;flex-wrap:wrap}.help-layout{display:flex;flex-direction:column;gap:15px}.help-sidebar{position:static;max-height:none;overflow:visible;padding:12px}.help-side-section{display:inline-block;vertical-align:top;margin:0 7px 0 0!important}.help-side-section nav{display:none}.help-sidebar .help-search{margin-bottom:12px}.help-center h1{font-size:25px}.help-step-card{padding:17px}.help-article-intro{font-size:14px}.help-gallery-heading{margin-top:22px}.help-footer{flex-wrap:wrap;padding:16px 12px}.help-pagination a{padding:9px 8px;font-size:12px}.help-hero-meta{font-size:11px}}
-@media(max-width:420px){.help-top-title .curai-icon,.help-top-divider{display:none}.help-top-title{font-size:12px}.help-back span{font-size:0}.help-back span::after{content:"В CRM";font-size:12px}.help-topbar{padding:9px}.help-top-actions{gap:2px}}
+@media(max-width:420px){.help-top-title .curai-icon,.help-top-divider{display:none}.help-top-title{font-size:12px}.help-back span{display:none}.help-topbar{padding:9px}.help-top-actions{gap:2px}}
 @media(prefers-reduced-motion:reduce){.help-center *{transition:none!important;scroll-behavior:auto!important}}
 
 
 /* Override the shared CRM input shell: help renders its own containing border. */
 .help-center .help-search input[type="search"]{border:0!important;border-radius:0!important;box-shadow:none!important;outline:none!important;padding:0!important;background:transparent!important;flex:1;min-width:0;}
 @media(max-width:700px){.help-sidebar{width:100%;align-self:stretch}}
+
+/* The language is a help-only preference. Keep the control accessible on narrow screens. */
+.help-center .help-language{appearance:auto;flex-shrink:0;width:auto;min-width:108px;min-height:40px;padding:8px 10px;border:1px solid var(--curai-color-border);border-radius:7px;background:var(--curai-color-surface);color:var(--curai-color-ink);font:600 14px var(--curai-type-family),Arial,sans-serif;cursor:pointer}
+.help-center .help-language:focus-visible{outline:2px solid var(--curai-color-focus);outline-offset:3px}
+@media(max-width:700px){.help-center .help-language{min-width:88px;min-height:36px;padding:6px 5px;font-size:12px}.help-top-actions{flex-shrink:0}}
+@media(max-width:420px){.help-back span{display:none}.help-back span::after{content:none}.help-topbar{gap:5px}.help-brand{gap:5px}.help-top-actions{gap:4px}.help-top-title{white-space:nowrap}.help-center .help-language{min-width:0;width:106px}}
+@media(max-width:350px){.help-top-title{display:none}}

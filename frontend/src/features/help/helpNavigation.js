@@ -3,20 +3,22 @@ export const categories = [
   { id: 'crm', name: 'CRM', title: 'Работа с клиентами', icon: 'crm-leads', description: 'Сделки, контакты, воронка продаж, привлечение, источники и коммуникации.' },
 ];
 export const getHelpPath = (category, topic) => ['/help', category, topic].filter(Boolean).join('/');
-const normalize = text => String(text ?? '').toLocaleLowerCase('ru-RU').replaceAll('ё','е');
-export function filterTopics(topics, query) {
+const normalize = text => String(text ?? '').normalize('NFC').toLocaleLowerCase('ru-RU').replaceAll('ё','е');
+const searchText = t => t ? [t.title,t.desc,...t.steps,t.note,...t.images.map(i=>i.caption),t.c].filter(Boolean).join(' ') : '';
+export function filterTopics(topics, query, alternateTopics = []) {
   const terms = normalize(query).trim().split(/\s+/).filter(Boolean);
   if (!terms.length) return topics;
+  const alternateById = new Map(alternateTopics.map(t => [t.id,t]));
   return topics.filter(t => {
-    const searchable = normalize([t.title,t.desc,...t.steps,t.note,...t.images.map(i=>i.caption),t.c].filter(Boolean).join(' '));
+    const searchable = normalize(searchText(t)+' '+searchText(alternateById.get(t.id)));
     return terms.every(word => searchable.includes(word));
   });
 }
-export function resolveHelpLocation(pathname, topics) {
+export function resolveHelpLocation(pathname, topics, categoryList = categories) {
   const parts = String(pathname).split('/').filter(Boolean);
   if (parts[0] !== 'help' || parts.length > 3) return { invalid: true };
   if (parts.length===1) return { category: null,topic: null,invalid: false };
-  const category = categories.find(c => c.id === parts[1]);
+  const category = categoryList.find(c => c.id === parts[1]);
   if (!category) return {invalid:true};
   if (parts.length===2) return {category,topic:null,invalid:false};
   const topic = topics.find(t => t.c===category.id && t.id===parts[2]);
