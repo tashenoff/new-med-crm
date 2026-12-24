@@ -40,3 +40,11 @@ test('return navigation honors access, avoids help loops and rejects external UR
     assert.equal(resolveReturnPath(unsafe,crm,canOpenPath,homeForUser),'/crm-dashboard');
   }
 });
+
+test('refund article describes the actual cancellation flow and accounting limitations', () => {
+  const topic=resolveHelpLocation('/help/hms/refund',helpTopics).topic;
+  assert.ok(topic);assert.equal(topic.images.length,2);assert.equal(topic.route,'/calendar');
+  assert.ok(filterTopics(helpTopics,'возврат средств').some(t=>t.id==='refund'));
+  assert.match(topic.note,/не переводит их автоматически/);
+  assert.ok(topic.steps.some(step=>step.includes('Доступно к возврату')));
+});
