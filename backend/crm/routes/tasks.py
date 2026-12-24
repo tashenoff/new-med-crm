@@ -1,5 +1,7 @@
 """Authenticated task API with independent read/create/edit grants."""
 from typing import Optional, List, Literal
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException, Query
 from database import get_database
 from ..models.task import Task, TaskStatus, TaskType, TaskPriority
@@ -35,16 +37,37 @@ def filters_for(status=None, type=None, priority=None, **kwargs):
     except ValueError:
         raise HTTPException(422, 'Некорректный фильтр задач')
 
+def period_filters(date_from=None, date_to=None):
+    # Clinic-local inclusive calendar dates, using UTC-naive storage.
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(422, 'Начало периода позже окончания')
+    zone = ZoneInfo('Asia/Almaty')
+    def utc_midnight(day):
+        return datetime.combine(day, time.min, zone).astimezone(timezone.utc).replace(tzinfo=None)
+    try:
+        return dict(created_from=utc_midnight(date_from) if date_from else None,
+                    created_to=utc_midnight(date_to + timedelta(days=1)) - timedelta(microseconds=1) if date_to else None)
+    except (ValueError, OverflowError):
+        raise HTTPException(422, 'Некорректный период')
+
+@router.get('/summary')
+async def task_summary(date_from: Optional[date] = None, date_to: Optional[date] = None,
+    assigned_to: Optional[str] = None, search: Optional[str] = Query(None, max_length=250),
+    current_user=Depends(view_tasks), db=Depends(get_database)):
+    filters = filters_for(kind='task', assigned_to=assigned_to, search=search, **period_filters(date_from, date_to))
+    return await TaskService(db).summary(filters, current_user)
+
 @router.get('', response_model=List[Task])
 async def get_tasks(skip: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200),
     status: Optional[str] = None, type: Optional[str] = None, priority: Optional[str] = None,
     assigned_to: Optional[str] = None, lead_id: Optional[str] = None, client_id: Optional[str] = None,
     chat_phone: Optional[str] = None, kind: Optional[Literal['task', 'note', 'comment']] = None,
     search: Optional[str] = Query(None, max_length=250), show_overdue: Optional[bool] = None,
-    show_completed: bool = True, current_user=Depends(view_tasks), db=Depends(get_database)):
+    show_completed: bool = True, date_from: Optional[date] = None, date_to: Optional[date] = None,
+    current_user=Depends(view_tasks), db=Depends(get_database)):
     filters = filters_for(status, type, priority, assigned_to=assigned_to, lead_id=lead_id,
         client_id=client_id, chat_phone=chat_phone, kind=kind, search=search,
-        show_overdue=show_overdue, show_completed=show_completed)
+        show_overdue=show_overdue, show_completed=show_completed, **period_filters(date_from, date_to))
     return await TaskService(db).get_tasks(skip=skip, limit=limit, filters=filters)
 
 @router.get('/count')

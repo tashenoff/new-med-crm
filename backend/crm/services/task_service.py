@@ -171,7 +171,7 @@ class TaskService:
                 if start: query[field]['$gte'] = start
                 if end: query[field]['$lte'] = end
         if filters.search:
-            query['$or'] = [{field: {'$regex': re.escape(filters.search), '$options': 'i'}} for field in ('title', 'description', 'comment', 'chat_name')]
+            query['$or'] = [{field: {'$regex': re.escape(filters.search), '$options': 'i'}} for field in ('title', 'description', 'comment', 'chat_name', 'contact_name')]
         if filters.show_overdue:
             query.setdefault('due_date', {})['$lt'] = datetime.utcnow()
             query.setdefault('status', {})['$nin'] = [TaskStatus.COMPLETED, TaskStatus.CANCELLED]
@@ -187,6 +187,55 @@ class TaskService:
 
     async def count_tasks(self, filters=None):
         return await self.collection.count_documents(self._query(filters))
+
+    async def summary(self, filters, current_user):
+        """Current task status for a creation-date cohort, across every list page."""
+        query = self._query(filters)
+        # Notes and comments share storage but are not actionable tasks.
+        status = {'$ifNull': ['$status', TaskStatus.NEW.value]}
+        active = {'$and': [{'$ne': [status, 'completed']}, {'$ne': [status, 'cancelled']}]}
+        now = datetime.utcnow()
+        overdue = {'$and': [active, {'$lt': [{'$ifNull': ['$due_date', now]}, now]}]}
+        count = lambda condition: {'$sum': {'$cond': [condition, 1, 0]}}
+        fields = ('total', 'in_progress', 'completed', 'not_completed', 'overdue', 'cancelled')
+        pipeline = [
+            {'$match': query},
+            {'$group': {
+                '_id': {'$ifNull': ['$client_id', None]},
+                'name': {'$max': {'$ifNull': ['$contact_name', '$chat_name']}},
+                'total': {'$sum': 1},
+                'in_progress': count({'$eq': [status, 'in_progress']}),
+                'completed': count({'$eq': [status, 'completed']}),
+                'not_completed': count(active),
+                'overdue': count(overdue),
+                'cancelled': count({'$eq': [status, 'cancelled']}),
+            }}
+        ]
+        groups = await self.collection.aggregate(pipeline, allowDiskUse=True).to_list(length=None)
+        totals = {field: 0 for field in fields}
+        unlinked = {field: 0 for field in fields}
+        patients = []
+        for row in groups:
+            counts = {field: row[field] for field in fields}
+            for field, amount in counts.items():
+                totals[field] += amount
+            if row['_id']:
+                patients.append(dict(patient_id=row['_id'], name=row.get('name') or '', **counts))
+            else:
+                for field, amount in counts.items():
+                    unlinked[field] += amount
+        # Existing task snapshots are visible with task-view permission.
+        # Only users with patient-view access may resolve current patient names.
+        if patients and has_permission(current_user, 'patients_view'):
+            ids = [row['patient_id'] for row in patients]
+            names = {}
+            for offset in range(0, len(ids), 500):
+                batch = await self.db.patients.find({'id': {'$in': ids[offset:offset+500]}}, {'id':1, 'full_name':1, '_id':0}).to_list(length=None)
+                names.update({row['id']: row.get('full_name') for row in batch if row.get('id')})
+            for row in patients:
+                row['name'] = names.get(row['patient_id']) or row['name']
+        patients.sort(key=lambda row: (-row['not_completed'], -row['overdue'], row['name'].casefold(), str(row['patient_id'])))
+        return {'totals': totals, 'patients': patients, 'unlinked': unlinked}
 
     async def complete_task(self, task_id):
         return await self.update_task(task_id, TaskUpdate(status=TaskStatus.COMPLETED))
