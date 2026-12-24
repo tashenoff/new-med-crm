@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import Modal from '../modals/Modal';
 import ScheduleDoctorSelect from './ScheduleDoctorSelect';
 import {inputClasses,selectClasses,buttonPrimaryClasses,buttonSecondaryClasses} from '../modals/modalUtils';
@@ -33,6 +33,7 @@ export default function PeriodDoctorSchedule({api,doctors,rooms,initialDoctor=''
   const [draft,setDraft]=useState({});
   const [weekdays,setWeekdays]=useState([0,1,2,3,4]);
   const [template,setTemplate]=useState(blank);
+  const manualRoom=useRef(false);
   const [showMonth,setShowMonth]=useState(initialMonth);
   const [loading,setLoading]=useState(false);
   const [saving,setSaving]=useState(false);
@@ -63,7 +64,7 @@ export default function PeriodDoctorSchedule({api,doctors,rooms,initialDoctor=''
         const counts=new Map();
         for(const day of rows)for(const shift of day.shifts||[])if(shift.room_id)counts.set(shift.room_id,(counts.get(shift.room_id)||0)+1);
         const defaultRoom=[...counts].sort((a,b)=>b[1]-a[1])[0]?.[0]||'';
-        if(defaultRoom)setTemplate(old=>old.room_id?old:{...old,room_id:defaultRoom});
+        if(!manualRoom.current)setTemplate(old=>({...old,room_id:defaultRoom}));
         setRevision(data.revision);setDirty(false);setShowMonth(from.slice(0,7));})
       .catch(e=>{if(!request.signal.aborted)setError(e.message)})
       .finally(()=>{if(!request.signal.aborted)setLoading(false)});
@@ -102,7 +103,7 @@ export default function PeriodDoctorSchedule({api,doctors,rooms,initialDoctor=''
       <p className="text-sm text-curai-muted">Выберите врача и даты. Изменения затронут только этот период. Уже записанные приёмы не будут переноситься.</p>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <ScheduleDoctorSelect doctors={doctors} value={doctor} disabled={saving}
-          onChange={id=>changeScope(value=>{setDoctor(value);setTemplate(blank);},id)} />
+          onChange={id=>changeScope(value=>{setDoctor(value);manualRoom.current=false;setTemplate(blank);},id)} />
         <label className="text-sm">С даты<input aria-label="С даты" type="date" className={inputClasses} value={from} disabled={saving}
           onChange={e=>changeScope(setFrom,e.target.value)} /></label>
         <label className="text-sm">По дату<input aria-label="По дату" type="date" className={inputClasses} value={to} disabled={saving}
@@ -121,7 +122,7 @@ export default function PeriodDoctorSchedule({api,doctors,rooms,initialDoctor=''
             <input type="checkbox" checked={weekdays.includes(index)} onChange={()=>setWeekdays(old=>old.includes(index)?old.filter(n=>n!==index):[...old,index])}/>{name}</label>)}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <label className="text-sm">Кабинет<select aria-label="Кабинет шаблона" className={selectClasses} value={template.room_id} onChange={e=>setTemplate({...template,room_id:e.target.value})}>{roomOptions}</select></label>
+          <label className="text-sm">Кабинет<select aria-label="Кабинет шаблона" className={selectClasses} value={template.room_id} onChange={e=>{manualRoom.current=true;setTemplate({...template,room_id:e.target.value});}}>{roomOptions}</select></label>
           <label className="text-sm">Начало<input aria-label="Начало шаблона" type="time" className={inputClasses} value={template.start_time} onChange={e=>setTemplate({...template,start_time:e.target.value})}/></label>
           <label className="text-sm">Конец<input aria-label="Конец шаблона" type="time" className={inputClasses} value={template.end_time} onChange={e=>setTemplate({...template,end_time:e.target.value})}/></label>
         </div>

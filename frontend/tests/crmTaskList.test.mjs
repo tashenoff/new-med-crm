@@ -40,10 +40,11 @@ async function harness(t, user, rows, failure) {
   const keys = ['window','document','IS_REACT_ACT_ENVIRONMENT','taskApi'];
   const old = new Map(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis,key)]));
   const calls=[];
+  const summary={totals:{total:75,in_progress:10,completed:30,not_completed:40,overdue:3,cancelled:5},patients:[{patient_id:'p1',name:'Иван Иванов',total:20,in_progress:2,completed:7,not_completed:12,overdue:1,cancelled:1}],unlinked:{total:55,in_progress:8,completed:23,not_completed:28,overdue:2,cancelled:4}};
   Object.assign(globalThis, {
     window:dom.window, document:dom.window.document, IS_REACT_ACT_ENVIRONMENT:true,
     taskApi:{
-      get: async (url, options) => { calls.push({method:'get',url,options}); if(failure && url==='/crm/tasks') throw Error('Ошибка загрузки'); return {data:url.endsWith('assignees')?{assignees:[{id:'m',name:'Менеджер'}]}:rows}; },
+      get: async (url, options) => { calls.push({method:'get',url,options}); if(failure && url==='/crm/tasks') throw Error('Ошибка загрузки'); return {data:url.endsWith('assignees')?{assignees:[{id:'m',name:'Менеджер'}]}:url.endsWith('summary')?summary:rows}; },
       put:async(url,data)=>{calls.push({method:'put',url,data});return {data:{}};}
     }
   });
@@ -56,8 +57,8 @@ const task={id:'one',title:'Связаться',kind:'task',status:'new',chat_na
 
 test('view-only renders API array and hides creation and mutation controls',async t=>{
   const {calls}=await harness(t,{permissions:['crm_tasks_view']},[task]);
-  assert.match(document.querySelector('tbody').textContent,/Связаться/);
-  assert.match(document.querySelector('tbody').textContent,/Клиент/);
+  assert.match(document.querySelector('table[aria-label="Список задач"] tbody').textContent,/Связаться/);
+  assert.match(document.querySelector('table[aria-label="Список задач"] tbody').textContent,/Клиент/);
   assert.equal(document.querySelector('button[aria-label^="Выполнить"]'),null);
   assert.equal([...document.querySelectorAll('button')].some(b=>b.textContent.includes('Создать')),false);
   assert.equal(calls.find(c=>c.url==='/crm/tasks').options.params.limit,51);
@@ -84,7 +85,7 @@ test('API failures displayed rather than silently empty table',async t=>{
 
 test('pagination queries next slice only if more than 50 records',async t=>{
   const {calls}=await harness(t,{permissions:['crm_tasks_view']},Array.from({length:51},(_,i)=>({...task,id:String(i)})));
-  assert.equal(document.querySelectorAll('tbody tr').length,50);
+  assert.equal(document.querySelectorAll('table[aria-label="Список задач"] tbody tr').length,50);
   await act(async()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='Далее').click());
   assert.equal(calls.filter(c=>c.url==='/crm/tasks').at(-1).options.params.skip,50);
   // Let the initial search debounce window pass: it must not send us to page 1.
@@ -92,3 +93,25 @@ test('pagination queries next slice only if more than 50 records',async t=>{
   assert.equal(calls.filter(c=>c.url==='/crm/tasks').at(-1).options.params.skip,50);
 });
 
+
+test('summary totals are independent of list page; period and patient filters reach API',async t=>{
+ const {calls}=await harness(t,{permissions:['crm_tasks_view','crm_tasks_edit']},[task]);
+ assert.equal(document.querySelector('[data-task-count="total"]').textContent,'75');
+ assert.equal(document.querySelector('[data-task-count="not_completed"]').textContent,'40');
+ assert.match(document.querySelector('table[aria-label="Задачи по пациентам"]').textContent,/Иван Иванов/);
+ await act(async()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='7 дней').click());
+ const queries=calls.filter(c=>c.url==='/crm/tasks/summary');
+ const params=queries.at(-1).options.params;
+ assert.ok(params.date_from&&params.date_to);
+ assert.equal((Date.parse(params.date_to)-Date.parse(params.date_from))/86400000,6);
+ assert.deepEqual(calls.filter(c=>c.url==='/crm/tasks').at(-1).options.params.date_from,params.date_from);
+ await act(async()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='Иван Иванов').click());
+ const filtered=calls.filter(c=>c.url==='/crm/tasks').at(-1).options.params;
+ assert.equal(filtered.client_id,'p1'); assert.equal(filtered.kind,'task');
+ assert.equal(calls.filter(c=>c.url==='/crm/tasks/summary').at(-1).options.params.client_id,undefined);
+ assert.equal(document.querySelector('[data-task-count="total"]').textContent,'75');
+ await act(async()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='Показать все задачи').click());
+ assert.equal(calls.filter(c=>c.url==='/crm/tasks').at(-1).options.params.client_id,undefined);
+ await act(async()=>document.querySelector('button[aria-label^="Выполнить"]').click());
+ assert.ok(calls.filter(c=>c.url==='/crm/tasks/summary').length>queries.length);
+});

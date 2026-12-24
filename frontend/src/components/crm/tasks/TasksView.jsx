@@ -4,6 +4,7 @@ import { LoadingSpinner } from '../../common/LoadingIndicator';
 import PanelHeader from '../../common/PanelHeader';
 import Modal from '../../modals/Modal';
 import TaskComposer from './TaskComposer';
+import TasksSummary from './TasksSummary';
 import { apiClient, handleApiError } from '../../../api/config';
 import { hasTaskPermission } from '../../../utils/permissions';
 
@@ -29,6 +30,13 @@ const TasksView = ({ user }) => {
   const [assignee, setAssignee] = useState('');
   const [assignees, setAssignees] = useState([]);
   const [page, setPage] = useState(0);
+  const [period,setPeriod] = useState({from:'',to:''});
+  const [selectedPatient,setSelectedPatient] = useState(null);
+  const [summary,setSummary] = useState(null);
+  const [summaryLoading,setSummaryLoading] = useState(false);
+  const [summaryError,setSummaryError] = useState('');
+  const summaryGeneration=useRef(0);
+  const validPeriod=!period.from||!period.to||period.from<=period.to;
   const [hasNext, setHasNext] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
   const [showEditor, setShowEditor] = useState(false);
@@ -45,7 +53,7 @@ const TasksView = ({ user }) => {
 
   const fetchTasks = useCallback(async () => {
     const request = ++generation.current;
-    if (!canView) { setTasks([]); setLoading(false); return; }
+    if (!canView || !validPeriod) { setTasks([]); setHasNext(false); setLoading(false); return; }
     setLoading(true);
     setError('');
     try {
@@ -54,6 +62,7 @@ const TasksView = ({ user }) => {
         status: status === 'overdue' ? undefined : status || undefined,
         show_overdue: status === 'overdue' ? true : undefined,
         kind: kind || undefined, assigned_to: assignee || undefined,
+        client_id: selectedPatient?.id || undefined, date_from: period.from || undefined, date_to: period.to || undefined,
       } });
       if (request !== generation.current) return;
       const rows = Array.isArray(data) ? data : data.tasks || [];
@@ -64,9 +73,28 @@ const TasksView = ({ user }) => {
     } finally {
       if (request === generation.current) setLoading(false);
     }
-  }, [canView, page, query, status, kind, assignee]);
+  }, [canView, page, query, status, kind, assignee, selectedPatient, period, validPeriod]);
 
   useEffect(() => { fetchTasks(); return () => { generation.current++; }; }, [fetchTasks]);
+  const fetchSummary=useCallback(async()=>{
+    const request=++summaryGeneration.current;
+    if(!canView||!validPeriod){setSummary(null);setSummaryLoading(false);setSummaryError(validPeriod?'':'Начало периода позже окончания');return;}
+    setSummaryLoading(true);setSummary(null);setSummaryError('');
+    try{
+      const {data}=await apiClient.get('/crm/tasks/summary',{params:{
+        search:query||undefined,assigned_to:assignee||undefined,date_from:period.from||undefined,date_to:period.to||undefined
+      }});
+      if(request===summaryGeneration.current){
+        if(!data?.totals||!Array.isArray(data.patients))throw Error('Не удалось загрузить сводку задач');
+        setSummary(data);
+      }
+    }catch(err){if(request===summaryGeneration.current)setSummaryError(handleApiError(err));}
+    finally{if(request===summaryGeneration.current)setSummaryLoading(false);}
+  },[canView,validPeriod,query,assignee,period]);
+  useEffect(()=>{fetchSummary();return()=>{summaryGeneration.current++;}},[fetchSummary]);
+  const refresh=()=>Promise.all([fetchTasks(),fetchSummary()]);
+  const changePeriod=value=>{setPeriod(value);setPage(0);};
+  const choosePatient=patient=>{setSelectedPatient(patient);setStatus('');setKind(patient?'task':'');setPage(0);};
   useEffect(() => {
     let current = true;
     if (canView) apiClient.get('/crm/tasks/assignees').then(({ data }) => {
@@ -81,7 +109,7 @@ const TasksView = ({ user }) => {
     setBusyId(task.id);
     try {
       await apiClient.put('/crm/tasks/' + encodeURIComponent(task.id), { status: task.status === 'completed' ? 'new' : 'completed' });
-      await fetchTasks();
+      await refresh();
     } catch (err) { setError(handleApiError(err)); }
     finally { actionLock.current = false; setBusyId(null); }
   };
@@ -95,6 +123,9 @@ const TasksView = ({ user }) => {
         onAction={canCreate ? () => { setEditingTask(null); setShowEditor(true); } : undefined}
         actionLabel="+ Создать задачу" className="px-5 py-4 border-b border-curai-border" />
       <div className="bg-curai-surface rounded-b-md border border-t-0 border-curai-border p-4 space-y-4 shadow-none">
+        <TasksSummary data={summary} loading={summaryLoading} error={summaryError} period={period} onPeriodChange={changePeriod}
+          selectedPatient={selectedPatient} onPatientChange={choosePatient} control={control}/>
+        {selectedPatient&&<div className="flex items-center gap-2 text-sm text-curai-muted">Пациент: <strong>{selectedPatient.name}</strong><button type="button" className="text-curai-blue" onClick={()=>choosePatient(null)}>Сбросить пациента</button></div>}
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-[minmax(200px,2fr)_minmax(140px,1fr)_minmax(140px,1fr)_minmax(160px,1fr)_40px] gap-3 items-end">
           <input aria-label="Поиск задач" placeholder="Поиск по названию и тексту…" value={search} onChange={event => setSearch(event.target.value)} className={control} />
           <select aria-label="Статус задач" value={status} onChange={filter(setStatus)} className={control}>
@@ -106,12 +137,12 @@ const TasksView = ({ user }) => {
           <select aria-label="Ответственный" value={assignee} onChange={filter(setAssignee)} className={control}>
             <option value="">Все ответственные</option>{assignees.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
           </select>
-          <button type="button" aria-label="Обновить задачи" onClick={fetchTasks} disabled={loading} className={control + ' flex items-center justify-center'}><RefreshCw size={16} /></button>
+          <button type="button" aria-label="Обновить задачи" onClick={refresh} disabled={loading||summaryLoading} className={control + ' flex items-center justify-center'}><RefreshCw size={16} /></button>
         </div>
         {error && <div role="alert" className="p-3 rounded-md bg-curai-negativeBg text-curai-negative">{error}</div>}
         {loading ? <div className="py-12 text-center"><LoadingSpinner /><p className="mt-3 text-curai-muted">Загрузка задач…</p></div> : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px] text-sm text-left border-collapse text-curai-ink [&_td]:align-top">
+            <table aria-label="Список задач" className="w-full min-w-[900px] text-sm text-left border-collapse text-curai-ink [&_td]:align-top">
               <thead className="text-xs text-curai-muted bg-curai-subtle">
                 <tr>{['Дата исполнения', 'Ответственный', 'Клиент', 'Название / вид', 'Текст', 'Результат / статус', 'Действия'].map(label => <th key={label} scope="col" className="px-3 py-3 border-b border-curai-border font-medium">{label}</th>)}</tr>
               </thead>
@@ -144,7 +175,7 @@ const TasksView = ({ user }) => {
         </div>
       </div>
       <Modal show={showEditor} onClose={closeEditor} title={editingTask ? 'Редактировать запись' : 'Новая запись'} size="max-w-2xl">
-        {showEditor && <TaskComposer initialTask={editingTask} user={user} onCancel={closeEditor} onSaved={() => { closeEditor(); fetchTasks(); }} />}
+        {showEditor && <TaskComposer initialTask={editingTask} user={user} onCancel={closeEditor} onSaved={() => { closeEditor(); refresh(); }} />}
       </Modal>
     </div>
   );

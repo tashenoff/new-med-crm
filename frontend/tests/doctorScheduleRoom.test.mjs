@@ -28,7 +28,7 @@ async function mount(t,{canEdit=true,writeError=null,existingRoom=false}={}){
      const from=u.searchParams.get('date_from'),to=u.searchParams.get('date_to');
      reads.push([u.pathname,from,to]);
      const byDate=Object.fromEntries((saved?.days||[]).map(day=>[day.date,day.shifts]));
-     if(existingRoom&&!saved)byDate[from]=[{room_id:u.pathname.includes('/other-doctor/')?'room-second':'room',start_time:'09:00',end_time:'18:00'}];
+     if(existingRoom&&!saved){const room=typeof existingRoom==='function'?existingRoom(from):u.pathname.includes('/other-doctor/')?'room-second':'room';if(room)byDate[from]=[{room_id:room,start_time:'09:00',end_time:'18:00'}];}
      return{ok:true,json:async()=>({revision:saved?.revision||0,days:days(from,to).map(date=>({date,shifts:byDate[date]||[]}))})};
    }
    assert.ok(u.pathname.endsWith('/rooms-with-schedule'),u.pathname);
@@ -161,4 +161,23 @@ test('editing doctor auto-selects scheduled room and switching doctor selects ow
  await ui.select(dialog.querySelector('[aria-label="Кабинет шаблона"]'),'room');
  await ui.click('3 месяца');
  assert.equal(dialog.querySelector('[aria-label="Кабинет шаблона"]').value,'room');
+});
+
+test('automatic room follows effective date range, clears when there is no room, manual remains',async t=>{
+ const ui=await mount(t,{existingRoom:from=>from.startsWith('2027-02')?'room-second':from.startsWith('2027-03')?null:'room'});
+ await ui.click('Fixture doctor');
+ const dialog=document.querySelector('[role=dialog]');
+ const field=()=>dialog.querySelector('[aria-label="Кабинет шаблона"]');
+ assert.equal(field().value,'room');
+ await ui.input(dialog.querySelector('[aria-label="По дату"]'),'2027-02-28');
+ await ui.input(dialog.querySelector('[aria-label="С даты"]'),'2027-02-01');
+ assert.equal(field().value,'room-second');
+ await ui.input(dialog.querySelector('[aria-label="По дату"]'),'2027-03-31');
+ await ui.input(dialog.querySelector('[aria-label="С даты"]'),'2027-03-01');
+ assert.equal(field().value,'');
+ await ui.select(field(),'room-second');
+ await ui.input(dialog.querySelector('[aria-label="По дату"]'),'2027-04-30');
+ await ui.input(dialog.querySelector('[aria-label="С даты"]'),'2027-04-01');
+ assert.equal(field().value,'room-second');
+ assert.equal(ui.writes.length,0);
 });

@@ -5,9 +5,10 @@ export const localDateKey = date => `${date.getFullYear()}-${String(date.getMont
 export function periodDates(start, days) {
   return Array.from({length: [1,3,7].includes(Number(days)) ? Number(days) : 1}, (_, index) => new Date(start.getFullYear(), start.getMonth(), start.getDate()+index));
 }
-export function filterCalendar({rooms, appointments, doctors, dates, specialty = '', selectedDoctorIds = null}) {
-  const active = specialty !== '' || selectedDoctorIds !== null;
-  const ids = new Set(doctors.filter(d => (!specialty || doctorSpecialties(d).includes(specialty)) && (selectedDoctorIds === null || selectedDoctorIds.includes(doctorId(d)))).map(doctorId));
+export const matchesSpecialties = (doctor, selectedSpecialties) => !selectedSpecialties.length || doctorSpecialties(doctor).some(s => selectedSpecialties.includes(s));
+export function filterCalendar({rooms, appointments, doctors, dates, selectedSpecialties = [], selectedDoctorIds = null}) {
+  const active = selectedSpecialties.length > 0 || selectedDoctorIds !== null;
+  const ids = new Set(doctors.filter(d => matchesSpecialties(d,selectedSpecialties) && (selectedDoctorIds === null || selectedDoctorIds.includes(doctorId(d)))).map(doctorId));
   const keys = new Set(dates.map(localDateKey));
   const visibleAppointments = active ? appointments.filter(a => ids.has(String(a.doctor_id))) : appointments;
   const visibleRooms = active ? rooms.filter(room =>

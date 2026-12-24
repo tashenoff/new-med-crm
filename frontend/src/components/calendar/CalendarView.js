@@ -47,7 +47,7 @@ const CalendarView = ({
 }) => {
   const [dragOverSlot, setDragOverSlot] = useState(null);
   const [period, setPeriod] = useState(1);
-  const [specialty, setSpecialty] = useState('');
+  const [selectedSpecialties, setSelectedSpecialties] = useState([]);
   const [selectedDoctorIds, setSelectedDoctorIds] = useState(null);
   const safeCurrentDate = currentDate || new Date();
   const dates = periodDates(safeCurrentDate, period);
@@ -56,8 +56,8 @@ const CalendarView = ({
   useEffect(() => {
     onVisibleRangeChange?.({date_from: dateFrom, date_to: dateTo});
   }, [dateFrom, dateTo, onVisibleRangeChange]);
-  const filtered = filterCalendar({rooms, appointments, doctors, dates, specialty, selectedDoctorIds});
-  const filterControls = <CalendarFilters doctors={doctors} specialty={specialty} onSpecialtyChange={setSpecialty} selectedDoctorIds={selectedDoctorIds} onDoctorsChange={setSelectedDoctorIds} />;
+  const filtered = filterCalendar({rooms, appointments, doctors, dates, selectedSpecialties, selectedDoctorIds});
+  const filterControls = <CalendarFilters doctors={doctors} selectedSpecialties={selectedSpecialties} onSpecialtiesChange={setSelectedSpecialties} selectedDoctorIds={selectedDoctorIds} onDoctorsChange={setSelectedDoctorIds} />;
   
   // Состояние для полноэкранного режима
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -88,7 +88,7 @@ const CalendarView = ({
     const [selectedRoomId, setSelectedRoomId] = useState(null);
     useEffect(() => {
       if (selectedRoomId !== null && !filtered.rooms.some(r => String(r.id) === selectedRoomId)) setSelectedRoomId(null);
-    }, [rooms, selectedRoomId, specialty, selectedDoctorIds, currentDate, period]);
+    }, [rooms, selectedRoomId, selectedSpecialties, selectedDoctorIds, currentDate, period]);
     const displayRooms = isMobile && selectedRoomId && !filtered.active
       ? filtered.rooms.filter(r => String(r.id) === selectedRoomId) : filtered.rooms;
     const roomOptions = filtered.rooms;
