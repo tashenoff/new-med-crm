@@ -1,5 +1,5 @@
 import { canAction, hasPermission } from '../utils/permissions.js';
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useContext } from 'react';
 import { useAppointments } from '../hooks/useAppointments';
 import { usePatients } from '../hooks/usePatients';
 import { useDoctors } from '../hooks/useDoctors';
@@ -11,8 +11,14 @@ import NewCalendar from '../components/calendar/NewCalendar';
 import DoctorCashbackWidget from '../components/loyalty/DoctorCashbackWidget';
 import PatientBonusWidget from '../components/loyalty/PatientBonusWidget';
 import { canRefundBooking } from '../components/modals/appointment/BookingDepositRefund';
+import WarehouseModuleContext from '../context/WarehouseModuleContext';
+import AppointmentConsumption from '../components/treatment/shared/AppointmentConsumption';
 
 const CalendarPage = ({ user }) => {
+  const {mode:warehouseMode}=useContext(WarehouseModuleContext);
+  const canConsume=warehouseMode==='active'&&canAction(user,'warehouse_view','warehouse_edit','patients_view','patients_edit','calendar_view');
+  const [warehouseVisit,setWarehouseVisit]=useState(null);
+
   const [currentDate, setCurrentDate] = useState(new Date());
   const [visibleRange, setVisibleRange] = useState(() => {
     const key = `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, '0')}-${String(currentDate.getDate()).padStart(2, '0')}`;
@@ -338,6 +344,7 @@ const CalendarPage = ({ user }) => {
       } else {
         closeModal('appointment');
       }
+      if(canConsume&&savedBooking?.status==='completed'&&editingItem?.status!=='completed')setWarehouseVisit(savedBooking.id||savedBooking._id);
       return savedBooking;
     } catch (error) {
       console.error('Error saving appointment:', error);
@@ -373,6 +380,7 @@ const CalendarPage = ({ user }) => {
   };
 
   const handleStatusChange = async (appointmentId, newStatus) => {
+    const before=appointmentsHook.appointments.find(a=>(a.id||a._id)===appointmentId);
     console.log(' Смена статуса:', appointmentId, newStatus);
     try {
       const result = await appointmentsHook.updateAppointmentStatus(appointmentId, newStatus);
@@ -390,9 +398,7 @@ const CalendarPage = ({ user }) => {
         const original = appointmentsHook.appointments.find(a => (a.id || a._id) === appointmentId);
         handleEditAppointment({ ...original, ...result.data });
       }
-      if (newStatus === 'completed') {
-        console.log('✅ Прием завершен');
-      }
+      if (newStatus === 'completed' && canConsume && before?.status!=='completed') setWarehouseVisit(appointmentId);
     } catch (error) {
       console.error('Error updating status:', error);
       setErrorMessage('Ошибка при обновлении статуса');
@@ -582,6 +588,7 @@ const CalendarPage = ({ user }) => {
         onStatusChange={handleStatusChange}
       />
 
+      {warehouseVisit&&canConsume&&<AppointmentConsumption key={warehouseVisit} appointmentId={warehouseVisit} onClose={()=>setWarehouseVisit(null)}/>}
       {/* Модальные окна теперь управляются через ModalManager */}
     </div>
   );

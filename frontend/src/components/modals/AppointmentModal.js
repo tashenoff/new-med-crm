@@ -1,10 +1,12 @@
 import PaymentMethodOptions from '../common/PaymentMethodOptions';
 import BookingDepositRefund from './appointment/BookingDepositRefund';
+import WarehouseModuleContext from '../../context/WarehouseModuleContext';
+import AppointmentConsumption from '../treatment/shared/AppointmentConsumption';
 import { canReceiveTreatmentPayment } from '../../utils/treatmentPaymentAccess';
 import { LoadingSpinner } from '../common/LoadingIndicator';
 import { downloadPatientDocument } from '../../utils/documentDownload';
 import { canAction, permissionProps as documentPermissionProps } from '../../utils/permissions';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useContext } from 'react';
 import { formatPhoneChange } from '../../hooks/phoneFormatter';
 import { useIinBirthDate } from '../../hooks/useIinBirthDate';
 import { appointmentPayment } from '../../utils/accountingLedger';
@@ -56,6 +58,10 @@ const AppointmentModal = ({
 }) => {
 // Используем локальное состояние для формы, чтобы изменения работали корректно
   const [appointmentForm, setLocalAppointmentForm] = useState(initialAppointmentForm);
+  const {mode:warehouseMode}=useContext(WarehouseModuleContext);
+  const canConsumeVisit=warehouseMode==='active'&&canAction(user,'warehouse_view','warehouse_edit','patients_view','patients_edit','calendar_view');
+  const [showVisitConsumption,setShowVisitConsumption]=useState(false);
+  useEffect(()=>{setShowVisitConsumption(false);},[editingItem?.id,show]);
   const canReserveBooking = allowReserveBooking && ['super_admin', 'admin', 'administrator'].includes(user?.role)
     && canAction(user, 'calendar_view', 'calendar_edit');
   const reserveMode = Boolean(appointmentForm.reserve_booking);
@@ -1121,6 +1127,7 @@ const handleCreateNewPatient = async (e) => {
       
 
       {/* Appointment Tab Content */}
+      {activeTab==='appointment'&&canConsumeVisit&&editingItem?.status==='completed'&&<div className="mb-3"><button type="button" className={buttonSecondaryClasses} onClick={()=>setShowVisitConsumption(true)}>Расход материалов по приёму</button></div>}
       {activeTab === 'appointment' && (
         <form onSubmit={event => { if (!canAction(user, "calendar_view", "calendar_edit")) {event.preventDefault();return;} return (handleSubmit)(event); }} className="space-y-4">
           <div>
@@ -2074,6 +2081,7 @@ const handleCreateNewPatient = async (e) => {
     execution_status: 'pending',
     appointment_ids: []
   }); setShowPlanForm(true); }}/>)}
+      {showVisitConsumption&&canConsumeVisit&&editingItem&&<AppointmentConsumption appointmentId={editingItem.id||editingItem._id} onClose={()=>setShowVisitConsumption(false)}/>}
     </Modal>
   );
 };
