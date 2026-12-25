@@ -71,6 +71,33 @@ def project(events):
             balances[(change["location_id"], change["lot_id"])] += Decimal(change["quantity"])
     return lots, balances, locations, suppliers, units
 
+def history_with_balances(events):
+    quantities=defaultdict(lambda: ZERO)
+    lot_quantities=defaultdict(lambda: ZERO)
+    result=[]
+    for event in events:
+        changes=event.get("changes",[])
+        for c in changes:
+            q=Decimal(c["quantity"])
+            quantities[(c["location_id"],c["material_id"])]+=q
+            lot_quantities[(c["location_id"],c["lot_id"])]+=q
+        result.append(dict(event,changes=[dict(c,balance_after=s(quantities[(c["location_id"],c["material_id"])]),
+                          lot_balance_after=s(lot_quantities[(c["location_id"],c["lot_id"])])) for c in changes]))
+    return result
+
+def active_consumptions(events):
+    reversed_ids={e.get("original_id") for e in events if e.get("kind")=="reverse"}
+    return [e["clinical"] for e in events if e.get("kind")=="consumption" and e.get("clinical") and e["_id"] not in reversed_ids]
+
+def consumption_overlap(events,context):
+    for existing in active_consumptions(events):
+        if existing.get("key")==context["key"]:
+            return True
+        if existing.get("appointment_id")==context.get("appointment_id") and existing.get("service_id")==context.get("service_id"):
+            if existing.get("source")=="appointment" or context.get("source")=="appointment":
+                return True
+    return False
+
 def stock_rows(events, materials, allowed_locations=None):
     lots, balances, locations, _, _ = project(events)
     rows = []
@@ -190,7 +217,7 @@ def build_event(events, materials, command, actor, scope=None):
         return result
 
     lines=command.get("lines") or []
-    if not lines or len(lines)>200:
+    if (not lines and kind!="consumption") or len(lines)>200:
         fail("Добавьте от 1 до 200 материалов")
     if kind=="receipt":
         result["date"]=valid_day(command.get("date") or today())
@@ -210,8 +237,8 @@ def build_event(events, materials, command, actor, scope=None):
         context=command.get("clinical")
         if not context:
             fail("Нет подтверждённой услуги")
-        if any(e.get("clinical",{}).get("key")==context["key"] for e in events if e["kind"]=="consumption" and not any(r.get("original_id")==e["_id"] for r in events)):
-            fail("Расход этой процедуры уже записан",409)
+        if consumption_overlap(events,context):
+            fail("Расход этой услуги уже учтён в плане или приёме",409)
         result["clinical"]=context
         result["reason"]=REASONS[0]
     if kind not in {"receipt","opening","writeoff","transfer","inventory","consumption"}:
@@ -220,6 +247,11 @@ def build_event(events, materials, command, actor, scope=None):
         fail("Укажите основание начального остатка")
     seen=set()
     for line in lines:
+        if kind=="consumption" and dec(line.get("quantity"),zero=True)==0:
+            if line.get("material_id") in seen:
+                fail("Материал повторяется")
+            seen.add(line.get("material_id"))
+            continue
         m=material(line.get("material_id"), active=kind in {"receipt","opening","consumption"})
         mid=m["id"]
         if mid in seen and kind not in {"receipt","opening"}:
@@ -270,7 +302,7 @@ def redact(value, costs=False, patients=False):
     if isinstance(value,dict):
         hidden = set() if costs else COST_KEYS
         if not patients:
-            hidden=hidden|{"patient_id","patient_name","appointment_id","plan_id","key","event_id","occurrence_id","service_row_id","component_id"}
+            hidden=hidden|{"patient_id","patient_name","appointment_id","appointment_date","appointment_time","plan_id","key","event_id","occurrence_id","service_row_id","component_id"}
         return {k:redact(v,costs,patients) for k,v in value.items() if k not in hidden}
     return value
 

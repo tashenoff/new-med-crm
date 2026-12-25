@@ -200,3 +200,92 @@ async def test_package_component_and_course_are_separate_and_payment_is_not_cons
     row=next(r for r in stock_rows(await l.events(),await l.materials()) if r["material_id"]=="m" and r["location_id"]==room)
     assert row["quantity"]=="6"
     assert len([e for e in await l.events() if e["kind"]=="consumption"])==2
+
+@pytest.mark.asyncio
+async def test_calendar_consumption_without_norm_and_plan_overlap(db,monkeypatch):
+    from routers import warehouse
+    from models.auth import UserInDB
+    l,v,room=await prepare(db)
+    await l.record(receipt(v,10,50,location=room),ACTOR)
+    await l.record(receipt(v,20,10,mid="g",location=room),ACTOR)
+    await db.service_prices.insert_one({"id":"svc","service_name":"No norm", "materials":[]})
+    await db.appointments.insert_one({"id":"a","patient_id":"p","doctor_id":"doc","room_id":"room-a","appointment_date":today(),"status":"completed","service_id":"svc"})
+    await db.treatment_plans.insert_one({"id":"p1","patient_id":"p","appointment_ids":["a"],"accounting_events":[]})
+    monkeypatch.setattr(warehouse,"db",db)
+    doc=UserInDB(role="doctor",doctor_id="doc",full_name="Doctor",hashed_password="mock",permissions=["warehouse_view","warehouse_edit","patients_view","patients_edit","calendar_view"])
+    quote=await warehouse.appointment_proposal("a",doc)
+    assert not quote["options"] and quote["standalone"]["services"][0]["norms"]==[]
+    body=dict(operation_id=str(uuid4()),service_id="svc",performed=True,lines=[{"material_id":"m","quantity":"2"},{"material_id":"g","quantity":"3"}])
+    first=await warehouse.consume_appointment("a",body,doc)
+    assert first["_id"]==(await warehouse.consume_appointment("a",body,doc))["_id"]
+    assert first["clinical"]["source"]=="appointment"
+    assert first["clinical"]["appointment_id"]=="a"
+    assert not (await warehouse.appointment_proposal("a",doc))["standalone"]["services"]
+    await db.treatment_plans.update_one({"id":"p1"},{"$set":{"accounting_events":[{"event_id":"e","kind":"service_completion","doctor_id":"doc","service_id":"svc","service_row_id":"r","occurrence_id":"occ"}]}})
+    plan=await warehouse.proposal("p1",doc)
+    assert len(plan)==1 and not plan[0]["visits"] and plan[0]["already_recorded_visits"]==["a"]
+    with pytest.raises(HTTPException):
+        await warehouse.consume("p1",dict(operation_id=str(uuid4()),event_id="e",appointment_id="a",performed=True,lines=[{"material_id":"m","quantity":"2"}]),doc)
+    # No repeat movement after a plan later gains a completion event.
+    assert len([e for e in await l.events() if e["kind"]=="consumption"])==1
+    rows=stock_rows(await l.events(),await l.materials())
+    assert next(r for r in rows if r["location_id"]==room and r["material_id"]=="m")["quantity"]=="8"
+
+@pytest.mark.asyncio
+async def test_plan_consumption_extra_material_and_payment_confirmation(db,monkeypatch):
+    from routers import warehouse
+    from models.auth import UserInDB
+    l,v,room=await prepare(db)
+    await l.record(receipt(v,10,50,location=room),ACTOR)
+    await l.record(receipt(v,10,15,mid="g",location=room),ACTOR)
+    await db.service_prices.insert_one({"id":"svc","service_name":"Treatment", "materials":[{"material_id":"m","quantity":1.5,"unit":"ml","material_name":"Anesthetic"}]})
+    await db.appointments.insert_one({"id":"a","patient_id":"p","doctor_id":"doc","room_id":"room-a","appointment_date":today(),"status":"completed","service_id":"svc"})
+    await db.treatment_plans.insert_one({"id":"p1","patient_id":"p","appointment_ids":["a"],"accounting_events":[{"event_id":"e","kind":"service_completion","completion_source":"full_payment","doctor_id":"doc","service_id":"svc","service_row_id":"r","occurrence_id":"occ"}]})
+    monkeypatch.setattr(warehouse,"db",db)
+    doc=UserInDB(role="doctor",doctor_id="doc",full_name="Doctor",hashed_password="mock",permissions=["warehouse_view","warehouse_edit","patients_view","patients_edit","calendar_view"])
+    quote=await warehouse.appointment_proposal("a",doc)
+    assert len(quote["options"])==1 and not quote["standalone"]["services"]
+    assert quote["options"][0]["completion_source"]=="full_payment"
+    assert not any(e["kind"]=="consumption" for e in await l.events())
+    body=dict(operation_id=str(uuid4()),event_id="e",appointment_id="a",lines=[{"material_id":"m","quantity":"2"},{"material_id":"g","quantity":"1"}])
+    with pytest.raises(HTTPException):
+        await warehouse.consume("p1",body,doc)
+    first=await warehouse.consume("p1",dict(body,performed=True),doc)
+    assert len(first["changes"])==2
+    assert not (await warehouse.appointment_proposal("a",doc))["standalone"]["services"]
+    with pytest.raises(HTTPException):
+        await warehouse.consume_appointment("a",dict(operation_id=str(uuid4()),service_id="svc",performed=True,lines=[{"material_id":"m","quantity":"2"}]),doc)
+    assert len([e for e in await l.events() if e["kind"]=="consumption"])==1
+    assert sum(Decimal(c["cost"]) for e in await l.events() if e["kind"]=="consumption" for c in e["changes"])==-115
+
+@pytest.mark.asyncio
+async def test_history_balance_after_complete_operation(db):
+    from services.warehouse_ledger import history_with_balances
+    l,v,room=await prepare(db)
+    await l.record(receipt(v,100,500),ACTOR)
+    await l.record(receipt(v,50,600),ACTOR)
+    e=await l.record(movement("writeoff","main",120,reason="Потеря"),ACTOR)
+    after=history_with_balances(await l.events())
+    last=next(x for x in after if x["_id"]==e["_id"])
+    assert [Decimal(c["balance_after"]) for c in last["changes"]]==[30,30]
+    await l.record(movement("transfer","main",20,target_location_id=room),ACTOR)
+    last=history_with_balances(await l.events())[-1]
+    assert {(c["location_id"],Decimal(c["balance_after"])) for c in last["changes"]}=={("main",Decimal(10)),(room,Decimal(20))}
+    # Derived values are never written back into old journal entries.
+    assert all("balance_after" not in c for e in await l.events() for c in e.get("changes",[]))
+
+@pytest.mark.asyncio
+async def test_cross_entry_race_and_zero_consumption(db):
+    l,v,room=await prepare(db)
+    await l.record(receipt(v,10,50,location=room),ACTOR)
+    common={"appointment_id":"a","service_id":"svc"}
+    commands=[movement("consumption",room,2,clinical=dict(common,key="visit:a:svc",source="appointment")),
+              movement("consumption",room,2,clinical=dict(common,key="p:e",source="plan",plan_id="p"))]
+    outcomes=await asyncio.gather(*(l.record(c,ACTOR) for c in commands),return_exceptions=True)
+    assert sum(isinstance(o,dict) for o in outcomes)==1
+    assert sum(isinstance(o,HTTPException) for o in outcomes)==1
+    assert len([e for e in await l.events() if e["kind"]=="consumption"])==1
+    no_material=await l.record(cmd("consumption",location_id=room,lines=[],clinical={"key":"visit:b:svc","source":"appointment","appointment_id":"b","service_id":"svc"}),ACTOR)
+    assert no_material["changes"]==[]
+    row=next(r for r in stock_rows(await l.events(),await l.materials()) if r["material_id"]=="m" and r["location_id"]==room)
+    assert row["quantity"]=="8"
