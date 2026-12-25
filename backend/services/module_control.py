@@ -55,12 +55,24 @@ async def warehouse_write(db,allowed):
     finally:
         await db.clinic_modules.update_one({"_id":KEY,"active_writes":{"$gt":0}},{"$inc":{"active_writes":-1,"revision":1}})
 
+async def legacy_is_empty(db):
+    """A genuinely unused warehouse can connect immediately. Do not infer this from balance alone."""
+    for name in ("materials","inventories","inventory_operations"):
+        if await db[name].find_one({},{"_id":1}) is not None:
+            return False
+    if await db.service_prices.find_one({"materials.0":{"$exists":True}},{"_id":1}) is not None:
+        return False
+    if await db.warehouse_journal_v1.find_one({"kind":{"$nin":["location","supplier","unit"]}},{"_id":1}) is not None:
+        return False
+    return True
+
 async def marketplace_status(db):
     row=await module_record(db)
     events=await db.warehouse_journal_v1.find({}).sort("_id",1).to_list(None)
     verified={c["material_id"] for e in events if e.get("kind")=="opening" for c in e.get("counts",[])}
     legacy=await db.materials.find({"balance":{"$gt":0}},{"_id":0,"id":1,"name":1,"balance":1,"unit":1}).to_list(None)
     return dict(mode=row["mode"],revision=row["revision"],busy=row.get("active_writes",0)>0,
+                can_connect_directly=row["mode"]=="legacy" and await legacy_is_empty(db),
                 pending=[m for m in legacy if m["id"] not in verified],
                 verified_count=len(verified),has_opening=bool(verified),
                 has_journal=any(e.get("kind") not in {"location","supplier","unit"} for e in events))
@@ -74,11 +86,13 @@ async def transition(db,user,action,revision,confirmed,reconciled=False):
     before=await module_record(db)
     if before["revision"]!=revision or before.get("active_writes",0)!=0:
         raise HTTPException(409,"Склад изменился или выполняется операция. Обновите маркетплейс.")
-    expected={"prepare":("legacy","preparation"),"cancel_preparation":("preparation","legacy"),
+    expected={"connect_empty":("legacy","active"),"prepare":("legacy","preparation"),"cancel_preparation":("preparation","legacy"),
               "activate":("preparation","active"),"pause":("active","paused"),"resume":("paused","active")}
     if action not in expected or before["mode"]!=expected[action][0]:
         raise HTTPException(409,"Недопустимый переход модуля")
     status=await marketplace_status(db)
+    if action=="connect_empty" and not status["can_connect_directly"]:
+        raise HTTPException(409,"В старом складе появились данные. Обновите страницу и начните подготовку.")
     if action=="cancel_preparation" and status["has_journal"]:
         raise HTTPException(409,"Начальные остатки уже оформлены. Возврат в старый режим запрещён.")
     if action=="activate" and (status["pending"] or reconciled is not True):

@@ -10,7 +10,7 @@ modules_router=APIRouter(tags=["Marketplace"])
 
 class TransitionRequest(BaseModel):
     model_config=ConfigDict(extra="forbid")
-    action:Literal["prepare","cancel_preparation","activate","pause","resume"]
+    action:Literal["connect_empty","prepare","cancel_preparation","activate","pause","resume"]
     revision:int
     confirmed:bool
     reconciled:bool=False

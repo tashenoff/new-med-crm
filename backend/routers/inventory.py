@@ -13,7 +13,7 @@ from database import db
 from services.inventory_service import InventoryService
 from services.warehouse_ledger import WarehouseLedger, stock_rows
 from routers.warehouse import location_scope
-from services.module_control import module_mode,new_warehouse_visible,warehouse_write
+from services.module_control import module_mode,new_warehouse_visible
 
 inventory_router = APIRouter(tags=["Inventory"])
 
@@ -54,8 +54,7 @@ async def create_inventory(
     service: InventoryService = Depends(get_inventory_service)
 ):
     """Создать новую инвентаризацию"""
-    async with warehouse_write(db,{"legacy"}):
-        return await service.create_inventory(inventory_data,created_by=current_user.email,employee_name=current_user.full_name)
+    raise HTTPException(409,"Подключите Склад 2.0 и используйте новую инвентаризацию")
 
 
 @inventory_router.put("/inventories/{inventory_id}", response_model=Inventory)
@@ -66,8 +65,7 @@ async def update_inventory(
     service: InventoryService = Depends(get_inventory_service)
 ):
     """Обновить инвентаризацию"""
-    async with warehouse_write(db,{"legacy"}):
-        return await service.update_inventory(inventory_id,inventory_update)
+    raise HTTPException(409,"Используйте новую инвентаризацию склада")
 
 
 @inventory_router.delete("/inventories/{inventory_id}")
@@ -77,8 +75,7 @@ async def delete_inventory(
     service: InventoryService = Depends(get_inventory_service)
 ):
     """Удалить инвентаризацию"""
-    async with warehouse_write(db,{"legacy"}):
-        return await service.delete_inventory(inventory_id)
+    raise HTTPException(409,"История инвентаризации не удаляется")
 
 
 @inventory_router.get("/materials/needs-attention", response_model=List[MaterialNeedsAttention])
