@@ -113,8 +113,10 @@ async def reset_data(
     if not request.collections:
         raise HTTPException(status_code=400, detail="Не выбраны коллекции для очистки")
     
+    if set(request.collections) & {"materials","rooms","patients","appointments","treatment_plans","doctors","users"} and await db.warehouse_journal_v1.find_one({}):
+        raise HTTPException(409, "Сброс связанных данных запрещён: складской журнал содержит историю")
     deleted_counts = {}
-    
+
     try:
         for collection_name in request.collections:
             collection = db[collection_name]
@@ -160,6 +162,8 @@ async def reset_all_data(
     if not confirm:
         raise HTTPException(status_code=400, detail="Требуется подтверждение: confirm=true")
     
+    if await db.warehouse_journal_v1.find_one({}):
+        raise HTTPException(409, "Полный сброс запрещён: складской журнал содержит историю")
     deleted_counts = {}
     
     try:

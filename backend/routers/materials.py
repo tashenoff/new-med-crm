@@ -13,12 +13,36 @@ from models.auth import UserInDB, UserRole
 from routers.auth import get_current_active_user, require_role
 from database import db
 from services.material_service import MaterialService
+from services.warehouse_ledger import WarehouseLedger, project, stock_rows
+from routers.warehouse import location_scope
+from decimal import Decimal
 
 materials_router = APIRouter(tags=["Materials"])
 
 
 def get_material_service():
     return MaterialService(db)
+
+
+async def projected_materials(service, user, status, search):
+    materials = await service.get_materials(status=status, search=search)
+    ledger = WarehouseLedger(db)
+    events = await ledger.events()
+    scope = await location_scope(user, events)
+    rows = stock_rows(events, [m.model_dump() for m in materials], scope)
+    for m in materials:
+        m.balance = float(sum((Decimal(r["quantity"]) for r in rows if r["material_id"]==m.id), Decimal(0)))
+        m.start_period = 0
+        m.incoming = m.outgoing = m.inventory = 0
+        for e in events:
+            for c in e.get("changes", []):
+                if c["material_id"] != m.id or (scope is not None and c["location_id"] not in scope):
+                    continue
+                q=float(c["quantity"])
+                if q>0: m.incoming += q
+                else: m.outgoing -= q
+        m.inventory = m.balance
+    return materials
 
 
 @materials_router.get("/materials", response_model=List[Material])
@@ -29,7 +53,7 @@ async def list_materials(
     service: MaterialService = Depends(get_material_service)
 ):
     """Вернуть список материалов по статусу (active/deleted/all)"""
-    return await service.get_materials(status=status, search=search)
+    return await projected_materials(service, current_user, status, search)
 
 
 @materials_router.post("/materials", response_model=Material)
@@ -60,6 +84,16 @@ async def delete_material(
     service: MaterialService = Depends(get_material_service)
 ):
     """Удалить материал (soft delete)"""
+    ledger=WarehouseLedger(db)
+    events=await ledger.events()
+    lots, balances, *_ = project(events)
+    if any(q>0 and lots[lid]["material_id"]==material_id for (_,lid),q in balances.items()):
+        from fastapi import HTTPException
+        raise HTTPException(409, "Сначала оформите движение оставшегося материала")
+    m=await service.get_material(material_id)
+    if m.balance and not any(c["material_id"]==material_id for e in events if e["kind"]=="opening" for c in e.get("counts",[])):
+        from fastapi import HTTPException
+        raise HTTPException(409, "Сначала сверить старый остаток")
     return await service.delete_material(material_id, deleted_by=current_user.email)
 
 
@@ -81,7 +115,7 @@ async def export_materials(
     service: MaterialService = Depends(get_material_service)
 ):
     """Экспорт списка материалов в Excel"""
-    materials = await service.get_materials(status=status, search=search)
+    materials = await projected_materials(service, current_user, status, search)
     rows = []
     for material in materials:
         rows.append({

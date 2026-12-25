@@ -1,7 +1,7 @@
 """
 Inventory router - API endpoints for warehouse inventory management
 """
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from typing import List, Optional
 
 from models.inventory import (
@@ -11,6 +11,8 @@ from models.auth import UserInDB, UserRole
 from routers.auth import get_current_active_user, require_role
 from database import db
 from services.inventory_service import InventoryService
+from services.warehouse_ledger import WarehouseLedger, stock_rows
+from routers.warehouse import location_scope
 
 inventory_router = APIRouter(tags=["Inventory"])
 
@@ -47,11 +49,7 @@ async def create_inventory(
     service: InventoryService = Depends(get_inventory_service)
 ):
     """Создать новую инвентаризацию"""
-    return await service.create_inventory(
-        inventory_data, 
-        created_by=current_user.email,
-        employee_name=current_user.full_name
-    )
+    raise HTTPException(409, "Используйте новую инвентаризацию склада. Старые документы доступны для чтения.")
 
 
 @inventory_router.put("/inventories/{inventory_id}", response_model=Inventory)
@@ -62,7 +60,7 @@ async def update_inventory(
     service: InventoryService = Depends(get_inventory_service)
 ):
     """Обновить инвентаризацию"""
-    return await service.update_inventory(inventory_id, inventory_update)
+    raise HTTPException(409, "Старые документы доступны только для чтения. Используйте новую инвентаризацию.")
 
 
 @inventory_router.delete("/inventories/{inventory_id}")
@@ -72,7 +70,7 @@ async def delete_inventory(
     service: InventoryService = Depends(get_inventory_service)
 ):
     """Удалить инвентаризацию"""
-    return await service.delete_inventory(inventory_id)
+    raise HTTPException(409, "История инвентаризации не удаляется")
 
 
 @inventory_router.get("/materials/needs-attention", response_model=List[MaterialNeedsAttention])
@@ -81,4 +79,11 @@ async def get_materials_needing_attention(
     service: InventoryService = Depends(get_inventory_service)
 ):
     """Получить список материалов, требующих внимания (остаток ниже минимума)"""
-    return await service.get_materials_needing_attention()
+    ledger=WarehouseLedger(db)
+    events=await ledger.events()
+    scope=await location_scope(current_user,events)
+    rows=stock_rows(events,await ledger.materials(),scope)
+    return [MaterialNeedsAttention(material_id=r["material_id"],material_name=r["name"],
+            warehouse_name=r["location_name"],current_stock=float(r["available"]),
+            min_stock=float(r["minimum"]),shortage=max(0,float(r["minimum"])-float(r["available"])),unit=r["unit"])
+            for r in rows if float(r["shortage"])>0]

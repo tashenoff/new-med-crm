@@ -82,7 +82,7 @@ def requirements(path, method, module=''):
         if '/appointments/' in path or 'save-to-patient' in path:
             return ('crm_view', 'crm_edit', 'patients_view', 'patients_edit')
         family = 'crm'
-    elif path.startswith(('/api/materials', '/api/inventory', '/api/inventories')):
+    elif path.startswith(('/api/materials', '/api/inventory', '/api/inventories', '/api/warehouse/')):
         family = 'warehouse'
     elif path.startswith('/api/loyalty'):
         if '/cashback/' in path:
