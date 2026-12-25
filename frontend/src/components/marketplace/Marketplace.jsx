@@ -5,6 +5,7 @@ import {apiClient,handleApiError} from '../../api/config';
 import PagePanel from '../common/PagePanel';
 import PanelHeader from '../common/PanelHeader';
 import Modal from '../modals/Modal';
+import McpMarketplaceCard from './McpMarketplaceCard';
 import {buttonPrimaryClasses,buttonSecondaryClasses} from '../modals/modalUtils';
 
 const modeTitle={legacy:'Доступен для подключения',preparation:'Подготовка',active:'Подключён',paused:'Приостановлен'};
@@ -45,6 +46,7 @@ export default function Marketplace({onModeChange}) {
    {error&&!dialog&&<p role="alert" className="bg-curai-negativeBg text-curai-negative rounded p-3">{error}</p>}
    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
    {core.map(({title,icon:Icon,description,link})=><article key={title} className="border border-curai-border bg-curai-surface rounded-lg p-5 flex flex-col gap-3"><div className="flex items-center justify-between"><span className="bg-curai-selected text-curai-blue rounded-lg p-3"><Icon size={24}/></span><span className="text-xs font-medium text-curai-positive flex items-center gap-1"><CheckCircle2 size={14}/> Подключён</span></div><h3 className="text-lg font-semibold text-curai-ink">{title}</h3><p className="text-sm text-curai-muted flex-1">{description}</p><div className="flex items-center justify-between gap-2"><span className="text-xs text-curai-muted">Базовый модуль</span><button type="button" className={buttonSecondaryClasses} onClick={()=>navigate(link)}>Открыть <ArrowRight size={14}/></button></div></article>)}
+   <McpMarketplaceCard/>
    <article className="border border-curai-border bg-curai-surface rounded-lg p-5 flex flex-col gap-3">
     <div className="flex items-center justify-between"><span className="bg-curai-selected text-curai-blue rounded-lg p-3"><Package size={24}/></span><span className="text-xs font-medium text-curai-blue">{data?modeTitle[data.mode]:'Проверка статуса…'}</span></div>
     <div className="flex items-center gap-2"><h3 className="text-lg font-semibold text-curai-ink">Склад 2.0</h3><span className="text-xs bg-curai-selected text-curai-blue rounded px-2 py-1">Новый</span></div>
