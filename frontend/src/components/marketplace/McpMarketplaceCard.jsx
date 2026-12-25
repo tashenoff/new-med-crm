@@ -8,15 +8,22 @@ const labels={
  patients:'Пациенты, медкарты, консультации и планы лечения',calendar:'Календарь, записи и графики',
  doctors:'Врачи и специалисты',directories:'Прайс, услуги и справочники',
  statistics:'Статистика HMS и отчёты по услугам',loyalty:'Лояльность и бонусы пациентов',
- quality:'Оценка качества и обратная связь',staff:'Сотрудники и права',settings:'Настройки и уведомления',
+ quality:'Оценка качества и обратная связь',
+ laboratories:'Лаборатории и привязанные к ним услуги',laboratory_create:'Добавлять лаборатории и их услуги',
+ laboratory_edit:'Редактировать лаборатории и их услуги',laboratory_delete:'Деактивировать лаборатории и их услуги',
+ price_list:'Прайс и позиции услуг',price_create:'Добавлять услуги в прайс',price_edit:'Редактировать услуги и комплексы прайса',
+ price_delete:'Деактивировать позиции прайса',directory_create:'Добавлять категории, специальности и типы оплат',
+ directory_edit:'Редактировать категории, специальности и типы оплат',directory_delete:'Деактивировать категории, специальности и типы оплат',
+ room_create:'Добавлять кабинеты',room_edit:'Редактировать кабинеты',room_delete:'Деактивировать кабинеты',
+ staff:'Сотрудники и права',settings:'Настройки и уведомления',
  finance:'Финансовые операции',payroll:'Начисления врачей',admin_bonuses:'Бонусы администраторов',
  crm_leads:'Лиды и воронка',crm_contacts:'Клиенты и контакты',crm_deals:'Сделки',
  crm_tasks:'Задачи и сводка',crm_analytics:'Аналитика продаж',crm_sources:'Источники и каналы',
  telephony:'Телефония и звонки',broadcast:'Рассылки: шаблоны и каналы (чтение)',warehouse:'Склад, остатки, партии и история',
  whatsapp:'Чаты WhatsApp и история сообщений',whatsapp_reply:'Отправлять ответы клиентам через Wazzup',
 };
-const groupOrder=['HMS','CRM','Warehouse','Finance','WhatsApp','Management'];
-const groupLabels={HMS:'HMS',CRM:'CRM',Finance:'Финансы',Warehouse:'Склад',WhatsApp:'WhatsApp',Management:'Управление'};
+const groupOrder=['HMS','CRM','Laboratory','Price','Directories','Warehouse','Finance','WhatsApp','Management'];
+const groupLabels={HMS:'HMS',CRM:'CRM',Laboratory:'Лаборатории',Price:'Прайс и услуги',Directories:'Справочники',Finance:'Финансы',Warehouse:'Склад',WhatsApp:'WhatsApp',Management:'Управление'};
 const formatExpiry=v=>new Date(v*1000).toLocaleDateString('ru-RU');
 
 export default function McpMarketplaceCard(){
@@ -52,6 +59,7 @@ export default function McpMarketplaceCard(){
   setBusy(true);setError('');try{await apiClient.delete('/modules/mcp/'+row.id);if(editing===row.id||issued?.connection.id===row.id)reset();await load();}catch(e){setError(handleApiError(e));}finally{setBusy(false);}
  };
  const active=data?.connections?.filter(c=>c.active)||[];
+ const selectedActions=data?.sections?.filter(s=>s.action&&sections.includes(s.key))||[];
  return <>
   <article className="border border-curai-border bg-curai-surface rounded-lg p-5 flex flex-col gap-3">
    <div className="flex items-center justify-between"><span className="bg-curai-selected text-curai-blue rounded-lg p-3"><Plug size={24}/></span><span className={'text-xs font-medium flex gap-1 items-center '+(active.length?'text-curai-positive':'text-curai-muted')}>{active.length>0&&<CheckCircle2 size={14}/>} {data?(active.length?'Подключений: '+active.length:'Нет новых ключей'):'Проверка...'}</span></div>
@@ -68,7 +76,7 @@ export default function McpMarketplaceCard(){
      <p>1. Выберите разделы, задайте имя подключения и создайте ключ. Ключ действует 30 дней, его можно отозвать в любой момент.</p>
      <p>2. В MCP-клиенте с поддержкой Streamable HTTP укажите адрес и заголовок Authorization: Bearer &lt;ключ&gt;.</p>
      <div className="flex gap-2 items-center"><code className="text-xs break-all flex-1">{data?.url||'https://medcrm.duckdns.org/api/reporting/mcp'}</code><button type="button" className={buttonSecondaryClasses} onClick={()=>copy(data?.url||'https://medcrm.duckdns.org/api/reporting/mcp')}><Copy size={14}/> Копировать</button></div>
-     <p>3. Клиент получит только выбранные инструменты. В каждом инструменте чтения ресурс catalog покажет доступные операции и фильтры. Для WhatsApp отдельно разрешите реальные ответы. OAuth-подключения с ранее выданными доступами не изменяются.</p>
+     <p>3. Клиент получит только выбранные инструменты. В каждом инструменте чтения ресурс catalog покажет доступные операции и фильтры. Разрешения на запись включаются отдельно. Для удаления используется деактивация, без массового удаления и уничтожения истории. Для WhatsApp отдельно разрешите реальные ответы. OAuth-подключения с ранее выданными доступами не изменяются.</p>
      {copied&&<p className="text-curai-positive" role="status">Скопировано</p>}
     </div>
     {issued?<div className="border border-curai-border bg-curai-selected rounded-lg p-4 space-y-3">
@@ -85,10 +93,10 @@ export default function McpMarketplaceCard(){
       {groupOrder.filter(group=>data.sections.some(s=>s.group===group)).map(group=><fieldset key={group} className="rounded-lg border border-curai-border p-3 space-y-2"><legend className="font-semibold px-1 text-sm">{groupLabels[group]||group}</legend>
        {data.sections.filter(s=>s.group===group).map(s=><label key={s.key} className={'flex items-start gap-2 text-sm '+(!s.allowed?'opacity-60':'')}>
         <input type="checkbox" checked={sections.includes(s.key)} disabled={busy||(!s.allowed&&!sections.includes(s.key))} onChange={()=>choose(s.key)} className="mt-1"/>
-        <span>{labels[s.key]||s.title}{s.action&&<span className="ml-1 text-xs font-medium text-curai-warning">Отправка</span>}{!s.allowed&&<small className="block text-curai-muted">Нет прав у владельца</small>}{!s.available&&<small className="block text-curai-muted">Модуль приостановлен; доступ появится при подключении.</small>}</span>
+        <span>{labels[s.key]||s.title}{s.action&&<span className={'ml-1 text-xs font-medium '+(s.action_kind==='delete'?'text-curai-negative':'text-curai-warning')}>{({create:'Добавление',edit:'Изменение',delete:'Удаление',reply:'Отправка'})[s.action_kind]||'Действие'}</span>}{!s.allowed&&<small className="block text-curai-muted">Нет прав у владельца</small>}{!s.available&&<small className="block text-curai-muted">Модуль приостановлен; доступ появится при подключении.</small>}</span>
        </label>)}</fieldset>)}
      </div>
-     <label className="flex gap-2 items-start text-sm p-3 bg-curai-subtle rounded"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/><span>Я разрешаю этому подключению получать данные выбранных разделов.{sections.includes('whatsapp_reply')?' Также разрешаю отправлять реальные ответы клиентам в существующих чатах WhatsApp.':''}</span></label>
+     <label className="flex gap-2 items-start text-sm p-3 bg-curai-subtle rounded"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/><span>Я разрешаю этому подключению получать данные выбранных разделов.{sections.includes('whatsapp_reply')?' Также разрешаю отправлять реальные ответы клиентам в существующих чатах WhatsApp.':''}{selectedActions.some(s=>s.action_kind==='create'||s.action_kind==='edit')?' Разрешаю создавать и изменять выбранные справочные записи.':''}{selectedActions.some(s=>s.action_kind==='delete')?' Разрешаю деактивацию выбранных справочных записей.':''}</span></label>
      <button type="button" disabled={busy||!name.trim()||!sections.length||!confirmed||sections.some(key=>!data.sections.find(s=>s.key===key)?.allowed)} className={buttonPrimaryClasses} onClick={submit}>{busy?'Сохранение...':editing?'Сохранить доступы':'Создать ключ'}</button>
     </div>}
     {data&&<div className="space-y-2"><h3 className="font-semibold">Подключения</h3>{!data.connections.length&&<p className="text-sm text-curai-muted">Подключений пока нет.</p>}{data.connections.map(row=><div key={row.id} className="border border-curai-border rounded-lg p-3 flex flex-wrap gap-2 items-center">
