@@ -44,11 +44,13 @@ async def prepare_action(db, mutation, arguments, clinic):
     operation = mutation.operation
     required = {"resource", "operation_id"}
     required.add("confirmed" if operation == "delete" else "data")
+    if mutation.confirm_required:
+        required.add("confirmed")
     if operation != "create":
         required.add("id")
     if target.lab_price:
         required.add("laboratory_id")
-    if set(arguments) != required or (operation == "delete" and arguments.get("confirmed") is not True):
+    if set(arguments) != required or ((operation == "delete" or mutation.confirm_required) and arguments.get("confirmed") is not True):
         fail(422, "INVALID_ARGUMENTS")
     try:
         operation_id = str(UUID(arguments["operation_id"]))

@@ -413,3 +413,55 @@ async def test_imported_lab_price_uses_identity_and_category_without_overwriting
     assert (await db.service_prices.find_one({"id":normal.id}))["price"]==100
     repeat=await importer.import_file(content,"synthetic.xlsx",laboratory=lab)
     assert repeat["services"]["skipped"]==1 and await db.service_prices.count_documents({})==2
+
+
+@pytest.mark.asyncio
+async def test_doctor_rate_actions_use_real_doctor_routes(synthetic, monkeypatch):
+    from uuid import uuid4
+    import database
+    from routers import doctors
+    from server import app
+    db, _ = synthetic
+    await seed(db)
+    monkeypatch.setattr(database, "db", db)
+    monkeypatch.setattr(doctors, "db", db)
+    await db.doctors.insert_one(dict(id="rate-doctor", full_name="Synthetic Doctor", is_active=True,
+        payment_type="percentage", payment_value=20, currency="KZT", consultation_compensation_mode=None,
+        services=["existing-service"], payment_mode="general"))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=API_ORIGIN) as client:
+        read = await create(client, ["doctor_rates"])
+        write = await create(client, ["doctor_rates", "doctor_rates_edit"])
+        async def call(token, name, args):
+            return await client.post(PORTAL_CALL_PATH, headers=token_header(token),
+                json={"name":name, "arguments":args})
+        def args(data, **kwargs):
+            return dict(resource="doctor_rate", id="rate-doctor", operation_id=str(uuid4()),
+                        confirmed=True,data=data, **kwargs)
+        answer=await call(read["token"],"read_doctor_rates",{"resource":"doctor","path":{"doctor_id":"rate-doctor"}})
+        assert answer.status_code==200, answer.text
+        assert answer.json()["result"]["payment_value"]==20
+        command=args(dict(payment_type="fixed",payment_value=500,consultation_compensation_mode="none"))
+        assert (await call(read["token"],"update_doctor_rate",command)).status_code==403
+        denied={**command,"confirmed":False}
+        assert (await call(write["token"],"update_doctor_rate",denied)).status_code==422
+        for invalid in (dict(payment_type="percentage",payment_value=101),
+                        dict(payment_type="hybrid",payment_value=500),
+                        dict(payment_type="monthly"),
+                        dict(full_name="forbidden"), dict(services=[])):
+            assert (await call(write["token"],"update_doctor_rate",args(invalid))).status_code==422
+        result=await call(write["token"],"update_doctor_rate",command)
+        assert result.status_code==200,result.text
+        assert (await call(write["token"],"update_doctor_rate",command)).json()["result"]["duplicate"]
+        for data in (dict(payment_type="percentage",payment_value=30),
+                     dict(payment_type="hybrid",payment_value=500,hybrid_percentage_value=15),
+                     dict(payment_type="monthly",payment_value=150000)):
+            result=await call(write["token"],"update_doctor_rate",args(data))
+            assert result.status_code==200,result.text
+        row=await db.doctors.find_one({"id":"rate-doctor"})
+        assert row["payment_type"]=="monthly" and row["payment_value"]==150000
+        assert row["full_name"]=="Synthetic Doctor" and row["services"]==["existing-service"]
+        result=await call(write["token"],"update_doctor_rate",args(dict(consultation_compensation_mode="separate",
+                       consultation_payment_type="fixed",consultation_payment_value=1000)))
+        assert result.status_code==200,result.text
+        await db.staff.update_one({"_id":"owner"},{"$pull":{"custom_permissions":"payroll_view"}})
+        assert (await call(write["token"],"update_doctor_rate",args(dict(payment_value=99)))).status_code==403

@@ -727,3 +727,29 @@ def test_individual_legacy_foreign_currency_stays_blocked_without_conversion(mod
         sessions=[dict(completed=True, date="2026-10-06")]))])
     assert result["salary_data"][0]["calculated_salary"] == 0
     assert "legacy_non_kzt_compensation" in {entry["code"] for entry in result["accounting_blockers"]}
+
+
+def test_explicit_salary_preview_masks_incomplete_values_and_keeps_confirmed_rows(modules, monkeypatch):
+    auth = ModuleType("routers.auth")
+    auth.get_current_active_user = lambda: None
+    auth.require_role = lambda roles: auth.get_current_active_user
+    monkeypatch.setitem(sys.modules, "routers.auth", auth)
+    routes = importlib.import_module("routers.doctors")
+    blocked = dict(code="consultation_mode_unavailable", doctor_id="blocked")
+    complete = dict(doctor_id="ok", compensation_complete=True, calculated_salary=120,
+                    total_salary=120, total_revenue=300, accounting_blockers=[])
+    incomplete = dict(doctor_id="blocked", compensation_complete=False, calculated_salary=900,
+                      total_salary=900, total_revenue=2000, consultations_salary=900,
+                      treatment_plans_salary=0, accounting_blockers=[blocked])
+    payload=dict(compensation_complete=False, accounting_blockers=[blocked],
+                 salary_data=[complete,incomplete], summary=dict(total_salary=1020,total_revenue=2300))
+    service=SimpleNamespace(get_doctor_salary_report=AsyncMock(return_value=payload))
+    result=asyncio.run(routes.get_doctor_salary_report("2026-10-01","2026-10-31",
+        SimpleNamespace(is_active=True, permissions=["payroll_view"]),service,True))
+    assert result["preview_only"] is True and result["compensation_complete"] is False
+    assert result["summary"]["total_salary"] is None and result["summary"]["confirmed_salary"]==120
+    assert result["salary_data"][0]["calculated_salary"]==120
+    assert result["salary_data"][1]["calculated_salary"] is None
+    assert result["salary_data"][1]["consultations_salary"] is None
+    assert result["salary_data"][1]["total_revenue"] is None
+    assert payload["salary_data"][1]["calculated_salary"]==900

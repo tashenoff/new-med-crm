@@ -5,7 +5,7 @@ credentials, destructive settings operations and uncontrolled sends are absent.
 """
 from dataclasses import dataclass
 from types import MappingProxyType
-from .catalog_mutations import Mutation, LAB_TARGETS, PRICE_TARGETS, DIRECTORY_TARGETS, ROOM_TARGETS
+from .catalog_mutations import Mutation, LAB_TARGETS, PRICE_TARGETS, DIRECTORY_TARGETS, ROOM_TARGETS, DOCTOR_RATE_TARGETS
 
 PORTAL_ACCESS_PATH = "/api/reporting/portal/access"
 PORTAL_CALL_PATH = "/api/reporting/portal/call"
@@ -116,6 +116,11 @@ SECTIONS = (
         summary="/api/reports/services-report", filters="/api/reports/services-report/filters",
         operations="/api/reports/services-report/operations"),
     section("payroll", "Finance", "Payroll", "payroll_view", doctor_payroll="/api/doctors/salary-report"),
+    section("doctor_rates", "Finance", "Doctor compensation rates", "doctors_view payroll_view",
+        doctors="/api/doctors", doctor="/api/doctors/{doctor_id}"),
+    Section("doctor_rates_edit", "Finance", "Update doctor compensation rates",
+        ("doctors_view", "doctors_edit", "payroll_view"), MappingProxyType({}), True,
+        Mutation("update_doctor_rate", "edit", DOCTOR_RATE_TARGETS, confirm_required=True)),
     section("admin_bonuses", "Finance", "Administrator bonuses", "admin_bonus_view patients_view",
         bonuses="/api/admin-bonuses", settings="/api/admin-bonuses/settings"),
     section("crm_leads", "CRM", "Leads and sales pipeline", "crm_view",

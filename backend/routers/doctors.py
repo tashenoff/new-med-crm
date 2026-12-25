@@ -101,12 +101,32 @@ async def get_doctor_salary_report(
         UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.DOCTOR,
         UserRole.MARKETER, UserRole.ADMINISTRATOR,
     ])),
-    service: SalaryService = Depends(get_salary_service)
+    service: SalaryService = Depends(get_salary_service),
+    preview: bool = False,
 ):
     """Get doctor salary report with detailed commission calculations"""
     if not has_permission(current_user, 'payroll_view'):
         raise HTTPException(403, 'Payroll permission required')
     report = await service.get_doctor_salary_report(date_from, date_to)
+    if not report["compensation_complete"] and preview is True:
+        # Explicit preview only: never expose an incomplete accrual as payable.
+        # Leave the strict endpoint unchanged for old clients and finance integrations.
+        rows = []
+        for original in report["salary_data"]:
+            row = dict(original)
+            if not row.get("compensation_complete"):
+                for key in ("calculated_salary", "total_salary", "consultations_salary",
+                            "treatment_plans_salary", "appointments_revenue",
+                            "treatment_plans_revenue", "total_revenue"):
+                    row[key] = None
+            rows.append(row)
+        confirmed = [row for row in rows if row.get("compensation_complete")
+                     and row.get("calculated_salary") is not None]
+        summary = {**report["summary"], "total_salary": None, "salary_percentage": None,
+                   "total_revenue": None, "salary_total_complete": False,
+                   "confirmed_salary": sum(row["calculated_salary"] for row in confirmed),
+                   "confirmed_doctors": len(confirmed)}
+        return {**report, "salary_data": rows, "summary": summary, "preview_only": True}
     if not report["compensation_complete"]:
         raise HTTPException(status_code=409, detail={
             "message": "Compensation report is incomplete; accounting data/settings must be resolved before payroll.",
