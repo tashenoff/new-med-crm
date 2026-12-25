@@ -16,7 +16,7 @@ const labels={
  directory_edit:'Редактировать категории, специальности и типы оплат',directory_delete:'Деактивировать категории, специальности и типы оплат',
  room_create:'Добавлять кабинеты',room_edit:'Редактировать кабинеты',room_delete:'Деактивировать кабинеты',
  staff:'Сотрудники и права',settings:'Настройки и уведомления',
- finance:'Финансовые операции',payroll:'Начисления врачей',admin_bonuses:'Бонусы администраторов',
+ finance:'Финансовые операции',payroll:'Начисления врачей',doctor_rates:'Просматривать ставки врачей',doctor_rates_edit:'Назначать и изменять ставки врачей',admin_bonuses:'Бонусы администраторов',
  crm_leads:'Лиды и воронка',crm_contacts:'Клиенты и контакты',crm_deals:'Сделки',
  crm_tasks:'Задачи и сводка',crm_analytics:'Аналитика продаж',crm_sources:'Источники и каналы',
  telephony:'Телефония и звонки',broadcast:'Рассылки: шаблоны и каналы (чтение)',warehouse:'Склад, остатки, партии и история',
@@ -96,7 +96,7 @@ export default function McpMarketplaceCard(){
         <span>{labels[s.key]||s.title}{s.action&&<span className={'ml-1 text-xs font-medium '+(s.action_kind==='delete'?'text-curai-negative':'text-curai-warning')}>{({create:'Добавление',edit:'Изменение',delete:'Удаление',reply:'Отправка'})[s.action_kind]||'Действие'}</span>}{!s.allowed&&<small className="block text-curai-muted">Нет прав у владельца</small>}{!s.available&&<small className="block text-curai-muted">Модуль приостановлен; доступ появится при подключении.</small>}</span>
        </label>)}</fieldset>)}
      </div>
-     <label className="flex gap-2 items-start text-sm p-3 bg-curai-subtle rounded"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/><span>Я разрешаю этому подключению получать данные выбранных разделов.{sections.includes('whatsapp_reply')?' Также разрешаю отправлять реальные ответы клиентам в существующих чатах WhatsApp.':''}{selectedActions.some(s=>s.action_kind==='create'||s.action_kind==='edit')?' Разрешаю создавать и изменять выбранные справочные записи.':''}{selectedActions.some(s=>s.action_kind==='delete')?' Разрешаю деактивацию выбранных справочных записей.':''}</span></label>
+     <label className="flex gap-2 items-start text-sm p-3 bg-curai-subtle rounded"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/><span>Я разрешаю этому подключению получать данные выбранных разделов.{sections.includes('whatsapp_reply')?' Также разрешаю отправлять реальные ответы клиентам в существующих чатах WhatsApp.':''}{selectedActions.some(s=>s.action_kind==='create'||s.action_kind==='edit')?' Разрешаю создавать и изменять выбранные справочные записи.':''}{sections.includes('doctor_rates_edit')?' Изменение ставок влияет на будущие начисления и расчёт по текущим настройкам.':''}{selectedActions.some(s=>s.action_kind==='delete')?' Разрешаю деактивацию выбранных справочных записей.':''}</span></label>
      <button type="button" disabled={busy||!name.trim()||!sections.length||!confirmed||sections.some(key=>!data.sections.find(s=>s.key===key)?.allowed)} className={buttonPrimaryClasses} onClick={submit}>{busy?'Сохранение...':editing?'Сохранить доступы':'Создать ключ'}</button>
     </div>}
     {data&&<div className="space-y-2"><h3 className="font-semibold">Подключения</h3>{!data.connections.length&&<p className="text-sm text-curai-muted">Подключений пока нет.</p>}{data.connections.map(row=><div key={row.id} className="border border-curai-border rounded-lg p-3 flex flex-wrap gap-2 items-center">

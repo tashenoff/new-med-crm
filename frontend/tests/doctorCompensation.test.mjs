@@ -794,3 +794,26 @@ test('doctor HEX input validates a draft and saves the same valid calendar color
   await ui.submit();
   assert.equal(ui.saved[0].calendar_color,'#123456');
 });
+
+test('explicit incomplete preview displays only confirmed salary and labels blocked doctors', async context => {
+  const blocked = { ...doctor, doctor_id: 'blocked', doctor_name: 'Blocked synthetic doctor',
+    compensation_complete: false, calculated_salary: null, total_revenue: null,
+    appointments_revenue: null, treatment_plans_revenue: null,
+    accounting_blockers: [{ code: 'consultation_mode_unavailable' }] };
+  const complete = { ...doctor, doctor_id: 'ok', doctor_name: 'Confirmed synthetic doctor',
+    compensation_complete: true, calculated_salary: 123456, total_revenue: 987654 };
+  const ui = await salarySequence(context, [salaryResponse({
+    preview_only: true, compensation_complete: false, accounting_blockers: blocked.accounting_blockers,
+    salary_data: [blocked, complete],
+    summary: { total_doctors: 2, total_salary: null, total_revenue: null, confirmed_salary: 123456,
+      salary_total_complete: false }
+  })]);
+  assert.match(ui.container.textContent, /Blocked synthetic doctor/);
+  assert.match(ui.container.textContent, /Confirmed synthetic doctor/);
+  assert.ok(ui.container.textContent.includes('123\u00a0456'));
+  assert.ok(ui.container.querySelector('[role="alert"]'));
+  assert.doesNotMatch(ui.container.textContent, /consultation_mode_unavailable/);
+  const rows = [...ui.container.querySelectorAll('tbody tr')];
+  assert.doesNotMatch(rows[0].lastElementChild.textContent, /0 KZT|123/);
+  assert.match(rows[1].lastElementChild.textContent, /123/);
+});

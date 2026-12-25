@@ -16,6 +16,7 @@ const SalariesView = ({ user, refreshVersion = 0 }) => {
   const reportRequest = useRef(0);
   const [salaryData, setSalaryData] = useState([]);
   const [summary, setSummary] = useState(null);
+  const [previewOnly, setPreviewOnly] = useState(false);
   const [reportError, setReportError] = useState('');
   const [accountingBlockers, setAccountingBlockers] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -34,11 +35,12 @@ const SalariesView = ({ user, refreshVersion = 0 }) => {
     setLoading(true);
     setSalaryData([]);
     setSummary(null);
+    setPreviewOnly(false);
     setReportError('');
     setAccountingBlockers([]);
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(`${API}/api/doctors/salary-report?date_from=${dateFrom}&date_to=${dateTo}`, {
+      const response = await fetch(`${API}/api/doctors/salary-report?date_from=${dateFrom}&date_to=${dateTo}&preview=true`, {
         headers: {
           'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json'
@@ -77,6 +79,7 @@ const SalariesView = ({ user, refreshVersion = 0 }) => {
 
       setSalaryData(data.salary_data);
       setSummary(data.summary);
+      setPreviewOnly(data.preview_only === true);
       if (data.compensation_complete === false || (Array.isArray(blockers) ? blockers.length > 0 : blockers != null)) {
         setReportError('Расчёт зарплаты неполный: необходимо устранить проблемы учёта и обновить отчёт.');
       }
@@ -103,7 +106,7 @@ const SalariesView = ({ user, refreshVersion = 0 }) => {
   };
 
   const formatCurrency = (amount) => {
-    return `${Number(amount ?? 0).toLocaleString('ru-RU')} KZT`;
+    return amount == null ? '—' : `${Number(amount).toLocaleString('ru-RU')} KZT`;
   };
 
   return (
@@ -150,7 +153,15 @@ const SalariesView = ({ user, refreshVersion = 0 }) => {
         </div>
       </div>
 
-      {(reportError || accountingBlockers.length > 0) && (
+      {previewOnly && (
+        <div role="alert" className="rounded-md border border-curai-warning bg-curai-warningBg p-4 text-curai-ink space-y-2">
+          <p className="font-semibold">Предварительный расчёт: не все начисления подтверждены</p>
+          <p>Показаны корректно рассчитанные строки; суммы по врачам с проблемами учёта скрыты. Это не итог к выплате.</p>
+          {salaryData.some(doctor => doctor.accounting_blockers?.some(b => b.code === 'consultation_mode_unavailable')) &&
+            <p>У некоторых врачей не задана оплата консультаций. В разделе «Врачи» откройте карточку, выберите «Без оплаты», «По основной ставке» или «Отдельная оплата» согласно условиям работы, затем обновите отчёт.</p>}
+        </div>
+      )}
+      {!previewOnly && (reportError || accountingBlockers.length > 0) && (
         <div role="alert" className="rounded-md border border-curai-negative bg-curai-negativeBg p-4 text-curai-negative ">
           <p>{reportError}</p>
           {accountingBlockers.length > 0 && (
@@ -165,7 +176,7 @@ const SalariesView = ({ user, refreshVersion = 0 }) => {
       {salaryData.some(doctor => doctor.payment_type === 'monthly') && (
         <p className="text-sm text-curai-muted">Ежемесячная оплата: текущий оклад из карточки врача. История изменения оклада не хранится — изменение суммы меняет и отображение прошлых месяцев. Оклад не зависит от числа дней, приёмов или услуг.</p>
       )}
-      {summary?.salary_total_complete === false && (
+      {!previewOnly && summary?.salary_total_complete === false && (
         <p role="status" className="text-sm text-curai-warning">Период выходит за пределы одного календарного месяца. Текущие месячные оклады показаны в строках врачей, но не включены в итог: их сумма за такой период не определена. Остальные схемы рассчитаны за выбранный период.</p>
       )}
       {summary && (
@@ -189,7 +200,7 @@ const SalariesView = ({ user, refreshVersion = 0 }) => {
               </div>
               <div className="ml-4">
                 <p className="text-sm font-medium text-curai-muted ">Общая выручка</p>
-                <p className="text-2xl font-semibold text-curai-ink ">{formatCurrency(summary.total_revenue || 0)}</p>
+                <p className="text-2xl font-semibold text-curai-ink ">{formatCurrency(previewOnly ? null : summary.total_revenue || 0)}</p>
               </div>
             </div>
           </div>
@@ -200,8 +211,8 @@ const SalariesView = ({ user, refreshVersion = 0 }) => {
                 <span className="text-2xl">💳</span>
               </div>
               <div className="ml-4">
-                <p className="text-sm font-medium text-curai-muted ">{summary.salary_total_complete === false ? 'Зарплата по рассчитанным схемам' : 'Общая зарплата'}</p>
-                <p className="text-2xl font-semibold text-curai-ink ">{formatCurrency(summary.total_salary || 0)}</p>
+                <p className="text-sm font-medium text-curai-muted ">{previewOnly ? 'Подтверждённые начисления (часть)' : summary.salary_total_complete === false ? 'Зарплата по рассчитанным схемам' : 'Общая зарплата'}</p>
+                <p className="text-2xl font-semibold text-curai-ink ">{formatCurrency(previewOnly ? summary.confirmed_salary : summary.total_salary || 0)}</p>
               </div>
             </div>
           </div>
@@ -213,7 +224,7 @@ const SalariesView = ({ user, refreshVersion = 0 }) => {
               </div>
               <div className="ml-4">
                 <p className="text-sm font-medium text-curai-muted ">% от выручки</p>
-                <p className="text-2xl font-semibold text-curai-ink ">{summary.salary_percentage || 0}%</p>
+                <p className="text-2xl font-semibold text-curai-ink ">{previewOnly ? '—' : `${summary.salary_percentage || 0}%`}</p>
               </div>
             </div>
           </div>
@@ -287,6 +298,15 @@ const SalariesView = ({ user, refreshVersion = 0 }) => {
                       <div>{doctor.payment_mode === 'individual' && doctor.payment_type !== 'monthly' ? 'Услуги плана: индивидуальные комиссии' : formatCompensation(doctor.payment_type, doctor.payment_value, doctor.hybrid_percentage_value, doctor.currency || 'KZT')}</div>
                       {doctor.payment_mode === 'individual' && doctor.payment_type !== 'monthly' && <div className="text-xs text-curai-muted">Основная схема: {formatCompensation(doctor.payment_type, doctor.payment_value, doctor.hybrid_percentage_value, doctor.currency || 'KZT')}</div>}
                       <div className="text-xs text-curai-muted">{formatConsultationCompensation(doctor)}</div>
+                      {previewOnly && doctor.compensation_complete !== true && (
+                        <ul className="text-xs text-curai-warning whitespace-normal max-w-xs">
+                          {(doctor.accounting_blockers || []).map((blocker, index) => <li key={index}>{
+                            blocker.code === 'consultation_mode_unavailable' ? 'Не выбран режим оплаты консультаций' :
+                            blocker.code === 'consultation_receipts_unavailable' ? 'Нет подтверждённых оплат консультаций для расчёта процента' :
+                            'Требуется сверка учёта: ' + (blocker.code || 'нет данных')
+                          }</li>)}
+                        </ul>
+                      )}
                       {doctor.revenue_complete === false && <div role="status" className="text-xs text-curai-warning">Выручка неполная: {formatReportDetail(doctor.revenue_accounting_blockers)}. Оклад от выручки не зависит.</div>}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-curai-ink ">
@@ -298,10 +318,10 @@ const SalariesView = ({ user, refreshVersion = 0 }) => {
                       </div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-curai-ink ">
-                      {formatCurrency(doctor.appointments_revenue || 0)}
+                      {formatCurrency(previewOnly ? doctor.appointments_revenue : doctor.appointments_revenue || 0)}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-curai-ink ">
-                      {formatCurrency(doctor.treatment_plans_revenue || 0)}
+                      {formatCurrency(previewOnly ? doctor.treatment_plans_revenue : doctor.treatment_plans_revenue || 0)}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-curai-ink ">
                       {formatCurrency(doctor.total_revenue)}
@@ -322,7 +342,7 @@ const SalariesView = ({ user, refreshVersion = 0 }) => {
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
                       <span className="text-lg font-semibold text-curai-positive ">
-                        {doctor.calculated_salary == null ? 'За период не рассчитана' : formatCurrency(doctor.calculated_salary)}
+                        {previewOnly && doctor.compensation_complete !== true ? 'Требуется проверка' : doctor.calculated_salary == null ? 'За период не рассчитана' : formatCurrency(doctor.calculated_salary)}
                       </span>
                     </td>
                   </tr>
