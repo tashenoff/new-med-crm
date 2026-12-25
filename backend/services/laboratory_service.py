@@ -82,11 +82,12 @@ class LaboratoryService:
     async def get_laboratory_statistics(self, laboratory_id: Optional[str] = None) -> dict:
         """Get statistics for laboratories"""
         # Получаем все услуги из прайса, связанные с лабораториями
-        filters = {"is_active": True}
-        if laboratory_id:
-            filters["laboratory_id"] = laboratory_id
-        
-        # Получаем услуги
+        # Only explicitly linked prices of real laboratories; the general price
+        # list and legacy category-only rows are not a laboratory's inventory.
+        lab_query = {"id": laboratory_id} if laboratory_id else {"is_active": True}
+        labs = await self.db.laboratories.find(lab_query, {"_id": 0, "id": 1}).to_list(None)
+        filters = {"is_active": True, "laboratory_id": {"$in": [lab["id"] for lab in labs if lab.get("id")]}}
+
         services = await self.db.service_prices.find(filters).to_list(None)
         
         # Группируем по лабораториям

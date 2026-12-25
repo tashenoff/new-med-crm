@@ -6,24 +6,30 @@ from .core import unique_object
 
 
 async def read_json(response, maximum):
-    if response.status_code in (401, 403):
-        raise ReportError("AUTH_REQUIRED" if response.status_code == 401 else "FORBIDDEN")
-    if response.status_code in (400, 422):
-        raise ReportError("INVALID_ARGUMENTS")
-    if response.status_code == 409:
-        raise ReportError("REPLY_ALREADY_ATTEMPTED")
-    if response.status_code == 413:
-        raise ReportError("NARROW_FILTERS_REQUIRED")
-    if response.status_code == 502:
-        # Return a fixed ambiguity code for a send; never echo provider details.
+    if response.status_code != 200:
+        # Only fixed gateway codes, never raw REST/provider detail.
+        raw_error=bytearray()
+        async for chunk in response.aiter_bytes():
+            if len(raw_error)+len(chunk)>2048:
+                break
+            raw_error.extend(chunk)
         try:
-            raw_error = await response.aread()
-            if len(raw_error) <= 2048 and json.loads(raw_error).get("detail", {}).get("code") == "REPLY_DELIVERY_UNKNOWN":
-                raise ReportError("REPLY_DELIVERY_UNKNOWN")
-        except ReportError:
-            raise
-        except (ValueError, AttributeError, TypeError):
-            pass
+            detail=json.loads(raw_error).get("detail", {})
+            code=detail.get("code") if isinstance(detail,dict) else None
+        except (ValueError,TypeError,AttributeError):
+            code=None
+        if isinstance(code,str) and code in {"REPLY_ALREADY_ATTEMPTED","REPLY_DELIVERY_UNKNOWN","CATALOG_OPERATION_REJECTED",
+                    "CATALOG_RECORD_NOT_FOUND","CATALOG_RECORD_INACTIVE","CATALOG_OPERATION_ALREADY_ATTEMPTED",
+                    "CATALOG_OUTCOME_UNKNOWN","INVALID_ARGUMENTS","NARROW_FILTERS_REQUIRED","AUTH_REQUIRED","FORBIDDEN"}:
+            raise ReportError(code)
+        if response.status_code in (401,403):
+            raise ReportError("AUTH_REQUIRED" if response.status_code==401 else "FORBIDDEN")
+        if response.status_code in (400,422):
+            raise ReportError("INVALID_ARGUMENTS")
+        if response.status_code==409:
+            raise ReportError("REPLY_ALREADY_ATTEMPTED")
+        if response.status_code==413:
+            raise ReportError("NARROW_FILTERS_REQUIRED")
     if response.status_code != 200:
         raise ReportError("SOURCE_UNAVAILABLE")
     if response.headers.get("content-type", "").split(";")[0].strip() != "application/json":

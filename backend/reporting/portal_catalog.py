@@ -5,6 +5,7 @@ credentials, destructive settings operations and uncontrolled sends are absent.
 """
 from dataclasses import dataclass
 from types import MappingProxyType
+from .catalog_mutations import Mutation, LAB_TARGETS, PRICE_TARGETS, DIRECTORY_TARGETS, ROOM_TARGETS
 
 PORTAL_ACCESS_PATH = "/api/reporting/portal/access"
 PORTAL_CALL_PATH = "/api/reporting/portal/call"
@@ -20,13 +21,20 @@ class Section:
     permissions: tuple[str, ...]
     resources: dict[str, str]
     action: bool = False
+    mutation: Mutation | None = None
 
     @property
     def tool_name(self):
-        return REPLY_TOOL if self.action else "read_" + self.key
+        return self.mutation.tool if self.mutation else (REPLY_TOOL if self.action else "read_" + self.key)
+
+    @property
+    def action_kind(self):
+        return self.mutation.operation if self.mutation else ("reply" if self.action else "read")
 
     @property
     def description(self):
+        if self.mutation:
+            return self.mutation.description
         if self.action:
             return ("Reply through the clinic's existing WhatsApp/Wazzup connection to an existing inbound "
                     "message ID. Sends a real customer message; only when explicitly granted. "
@@ -37,6 +45,8 @@ class Section:
 
     @property
     def schema(self):
+        if self.mutation:
+            return self.mutation.schema
         if self.action:
             return {"type": "object", "additionalProperties": False,
                 "properties": {"message_id": {"type": "string", "minLength": 1, "maxLength": 200},
@@ -51,6 +61,14 @@ class Section:
 
 def section(key, group, title, required_permissions, **resources):
     return Section(key, group, title, tuple(required_permissions.split()), MappingProxyType(resources))
+
+
+def mutation_sections(key, group, title, targets, permission_family):
+    return tuple(Section(
+        f"{key}_{operation}", group, f"{operation.capitalize()} {title}",
+        (permission_family + "_view", permission_family + ("_delete" if operation == "delete" else "_edit")),
+        MappingProxyType({}), True, Mutation(f"{verb}_{key}", operation, targets)
+    ) for operation, verb in (("create", "create"), ("edit", "update"), ("delete", "delete")))
 
 
 SECTIONS = (
@@ -71,6 +89,16 @@ SECTIONS = (
         prices="/api/service-prices", services="/api/services", categories="/api/service-categories",
         specialties="/api/specialties", laboratories="/api/laboratories", laboratory="/api/laboratories/{laboratory_id}",
         payment_types="/api/payment-types", import_history="/api/price-import/history"),
+    section("laboratories", "Laboratory", "Laboratories and their linked price services", "directory_view",
+        laboratories="/api/laboratories", laboratory="/api/laboratories/{laboratory_id}",
+        laboratory_services="/api/laboratories/{laboratory_id}/services",
+        statistics="/api/laboratories/statistics/all", price_statistics="/api/service-prices/statistics/lab"),
+    *mutation_sections("laboratory", "Laboratory", "laboratory or linked laboratory service", LAB_TARGETS, "directory"),
+    section("price_list", "Price", "Service prices and packages", "directory_view",
+        prices="/api/service-prices", categories="/api/service-categories"),
+    *mutation_sections("price", "Price", "service price", PRICE_TARGETS, "directory"),
+    *mutation_sections("directory", "Directories", "clinical directory entry", DIRECTORY_TARGETS, "directory"),
+    *mutation_sections("room", "Directories", "clinic room", ROOM_TARGETS, "calendar"),
     section("statistics", "HMS", "Clinical and service statistics", "statistics_view patients_view",
         treatment_plans="/api/treatment-plans/statistics", patient_treatment="/api/treatment-plans/statistics/patients",
         doctors="/api/doctors/statistics", individual_doctor="/api/doctors/statistics/individual"),

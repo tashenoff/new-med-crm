@@ -131,7 +131,7 @@ async def marketplace(response: Response, user=Depends(get_current_active_user))
         {"token_hash": 0}).sort("created_at", -1).limit(20).to_list(20)
     active_mode = await module_mode(db) == "active"
     return {"url": API_ORIGIN + "/api/reporting/mcp",
-            "sections": [{"key": item.key, "group": item.group, "title": item.title, "action": item.action,
+            "sections": [{"key": item.key, "group": item.group, "title": item.title, "action": item.action, "action_kind": item.action_kind,
                           "allowed": set(item.permissions) <= permissions,
                           "available": item.key != "warehouse" or active_mode}
                          for item in SECTIONS],
@@ -353,7 +353,10 @@ async def call(body: ToolRequest, request: Request, response: Response):
     section = PORTAL_TOOLS.get(body.name)
     if section is None or section not in sections:
         fail(403, "FORBIDDEN")
-    if section.action:
+    if section.mutation:
+        from .catalog_actions import mutate_catalog
+        result = await mutate_catalog(request, section, body.arguments, grant, current, db, clinic_id())
+    elif section.action:
         result = await reply_whatsapp(request, body.arguments, grant)
     else:
         result = await read_resource(request, section, body.arguments, grant, current, sections)

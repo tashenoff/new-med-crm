@@ -52,17 +52,8 @@ class PriceImportService:
         An ordinary price import must never overwrite a laboratory's catalog.
         Match disabled rows too, so re-importing them does not create copies.
         """
-        category = service.get('category') or None
-        identity = {
-            'service_name': service['service_name'],
-            'category': category if category else {'$in': [None, '']},
-        }
-        if service.get('laboratory_id'):
-            identity['laboratory_id'] = service['laboratory_id']
-        else:
-            identity['laboratory_id'] = {'$in': [None, '']}
-            identity['laboratory_name'] = {'$in': [None, '']}
-        return identity
+        from services.price_identity import service_price_identity
+        return service_price_identity(service)
 
     async def find_existing_service(self, service: Dict):
         matches = await self.db.service_prices.find(self.service_identity(service)).limit(2).to_list(2)

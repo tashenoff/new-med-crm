@@ -2,7 +2,7 @@
 
 Existing Paperclip and Grok grants remain separate, unchanged. A clinic's active
 super-admin can open Marketplace > MCP and create a named connection, select any
-of 23 business access groups, and explicitly confirm. The access token is
+of 37 business access groups, and explicitly confirm. The access token is
 displayed once, stored only as a SHA-256 digest, valid for 30 days, editable by
 the owner and immediately revocable. No token or credential is created during
 deployment. A warehouse grant is not usable or listed until Warehouse is active.
@@ -24,6 +24,25 @@ summary is clinic-wide where the regular API permits it; individual payment
 operations preserve the service report's role-defined ownership scope.
 No generic URLs, SQL, Mongo, credential reads, bulk exports, payment/medical
 changes or database reset are supported.
+
+Catalogue mutation grants are separate from read grants and from one another:
+laboratories and their linked laboratory services, service prices/packages,
+categories/specialties/payment methods, and clinic rooms each have create,
+edit and deactivate controls. Every change runs the reviewed normal API with a
+reduced principal, current owner permission verification, strict fields, a UUID
+operation_id and an audit reservation. Deletes require confirmed=true, target
+a single identified row and preserve historical records, with normal dependency
+guards (including active complex components). Lab-specific writes require the
+actual laboratory ID, and never reassign an unrelated price. General price
+changes that link a lab resolve its name from the selected ID. No bulk price
+selection, patient payments, medical changes, or anonymous writes are enabled.
+Existing read grants do not automatically include catalogue mutation tools.
+
+Laboratory price association uses laboratory_id; category is an independent
+classification. Manual price creation uses the same name/category/lab identity
+boundary as import. Lab statistics include active linked prices rather than
+falling back to the entire price directory; explicitly recognized legacy lab
+categories without a lab ID are only included in overall lab price analytics.
 
 WhatsApp reply is a separate explicit action. It requires the chat permission,
 active owner CRM read + edit, and an existing inbound message ID. The recipient

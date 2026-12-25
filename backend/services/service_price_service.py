@@ -8,6 +8,7 @@ from typing import List, Optional
 from math import isfinite
 
 from models.services import ServicePrice, ServicePriceCreate, ServicePriceUpdate
+from services.price_identity import service_price_identity
 
 
 def validate_component_snapshot(components, require_positive_prices=False):
@@ -62,16 +63,14 @@ class ServicePriceService:
     
     async def create_service_price(self, service_price: ServicePriceCreate) -> ServicePrice:
         """Create new service price"""
-        # Check if service with same name already exists
-        existing = await self.db.service_prices.find_one({
-            "service_name": service_price.service_name,
-            "is_active": True
-        })
-
-        if existing:
-            raise HTTPException(status_code=400, detail="Service with this name already exists")
-
+        # Match the import boundary; the same analysis may legitimately be
+        # offered by two laboratories or by distinct specialty categories.
         price_dict = service_price.dict()
+        existing = await self.db.service_prices.find_one({
+            **service_price_identity(price_dict), "is_active": True
+        })
+        if existing:
+            raise HTTPException(status_code=400, detail="Service with this name, category and laboratory already exists")
 
         # Complex service ("комплексная услуга"): validate the composition against
         # the directory, then mark the price as a package.
@@ -112,15 +111,30 @@ class ServicePriceService:
     async def update_service_price(
         self, 
         price_id: str, 
-        service_price_update: ServicePriceUpdate
+        service_price_update: ServicePriceUpdate, *, expected_laboratory_id: Optional[str] = None
     ) -> ServicePrice:
         """Update service price"""
         update_dict = {k: v for k, v in service_price_update.dict().items() if v is not None}
         update_dict["updated_at"] = datetime.utcnow()
 
-        existing = await self.db.service_prices.find_one({"id": price_id})
+        target = {"id": price_id}
+        if expected_laboratory_id is not None:
+            target["laboratory_id"] = expected_laboratory_id
+        existing = await self.db.service_prices.find_one(target)
         if not existing:
             raise HTTPException(status_code=404, detail="Service price not found")
+
+        if {"service_name", "category", "laboratory_id", "laboratory_name"} & update_dict.keys():
+            prospective = {**existing, **update_dict}
+            if not prospective.get("service_name"):
+                raise HTTPException(422, "Service name is required")
+            old_identity = service_price_identity(existing) if existing.get("service_name") else None
+            if service_price_identity(prospective) != old_identity:
+                duplicate = await self.db.service_prices.find_one({
+                    **service_price_identity(prospective), "id": {"$ne": price_id}, "is_active": True
+                })
+                if duplicate:
+                    raise HTTPException(409, "Service with this name, category and laboratory already exists")
 
         # Complex composition validation on update: components (if provided) must be
         # resolvable, active, non-complex, and must not reference this very price.
@@ -131,7 +145,7 @@ class ServicePriceService:
                 update_dict.get("components", existing.get("components")) or [], exclude_id=price_id)
 
         result = await self.db.service_prices.update_one(
-            {"id": price_id},
+            target,
             {"$set": update_dict}
         )
         
@@ -153,7 +167,7 @@ class ServicePriceService:
         
         return {"message": "Service price deleted successfully"}
     
-    async def delete_service_prices(self, ids: List[str], category: Optional[str] = None) -> dict:
+    async def delete_service_prices(self, ids: List[str], category: Optional[str] = None, *, expected_laboratory_id: Optional[str] = None) -> dict:
         """Deactivate exactly the selected directory prices; keep historical records and snapshots."""
         if not ids or len(ids) > 5000 or len(set(ids)) != len(ids) or any(not i.strip() for i in ids):
             raise HTTPException(422, "Выберите от 1 до 5000 уникальных услуг.")
@@ -161,6 +175,8 @@ class ServicePriceService:
         query = {"id": {"$in": ids}, "is_active": True}
         if category is not None:
             query["category"] = category
+        if expected_laboratory_id is not None:
+            query["laboratory_id"] = expected_laboratory_id
         selected = await self.db.service_prices.find(query, {"id": 1, "_id": 0}).to_list(len(ids) + 1)
         if len(selected) != len(ids) or {row["id"] for row in selected} != set(ids):
             raise HTTPException(409, "Список услуг изменился. Обновите прайс и повторите выбор.")
@@ -179,6 +195,8 @@ class ServicePriceService:
         result = await self.db.service_prices.update_many(
             query, {"$set": {"is_active": False, "updated_at": datetime.utcnow()}}
         )
+        if expected_laboratory_id is not None and result.modified_count != len(ids):
+            raise HTTPException(409, "Laboratory service changed; refresh before retrying")
         return {"deleted_count": result.modified_count, "requested_count": len(ids)}
 
     async def get_complex_summary(self, complex_price, components):
@@ -368,23 +386,18 @@ class ServicePriceService:
     
     async def get_lab_price_statistics(self) -> dict:
         """Get laboratory price statistics - total count and cost"""
-        # Фильтр для лабораторных услуг (можно настроить категории)
+        # A linked lab price may use any category, including the laboratory name
+        # assigned by import. Explicit legacy lab categories are counted only
+        # for rows with no association. Never fall back to the entire price list.
         lab_categories = ["Лаборатория", "Анализы", "Лабораторные исследования"]
-        
-        # Получаем все активные лабораторные услуги
-        filters = {
-            "is_active": True,
-            "category": {"$in": lab_categories}
-        }
-        
+        labs = await self.db.laboratories.find({"is_active": True}, {"_id": 0, "id": 1}).to_list(None)
+        linked = [lab["id"] for lab in labs if lab.get("id")]
+        filters = {"is_active": True, "$or": [
+            {"laboratory_id": {"$in": linked}},
+            {"laboratory_id": {"$in": [None, ""]}, "category": {"$in": lab_categories}},
+        ]}
         lab_services = await self.db.service_prices.find(filters).to_list(None)
-        
-        # Если нет специфических категорий, берем все услуги
-        if not lab_services:
-            filters = {"is_active": True}
-            lab_services = await self.db.service_prices.find(filters).to_list(None)
-        
-        # Вычисляем статистику
+
         total_count = len(lab_services)
         total_cost = sum(service.get("price", 0) for service in lab_services)
         

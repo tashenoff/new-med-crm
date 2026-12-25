@@ -5,10 +5,12 @@ from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Query
 from typing import List, Optional
 
 from models.laboratory import Laboratory, LaboratoryCreate, LaboratoryUpdate
+from models.services import ServicePrice, ServicePriceCreate, ServicePriceUpdate
 from models.auth import UserInDB, UserRole
 from routers.auth import get_current_active_user, require_role
 from database import db
 from services.laboratory_service import LaboratoryService
+from services.service_price_service import ServicePriceService
 from services.price_import_service import PriceImportService
 
 # Router
@@ -42,6 +44,61 @@ async def get_laboratory(
 ):
     """Get laboratory by ID"""
     return await service.get_laboratory(laboratory_id)
+
+
+@laboratories_router.get("/{laboratory_id}/services", response_model=List[ServicePrice])
+async def get_laboratory_services(laboratory_id: str, active_only: bool = True,
+    limit: int = Query(100, ge=1, le=100), skip: int = Query(0, ge=0),
+    current_user: UserInDB = Depends(get_current_active_user),
+    service: LaboratoryService = Depends(get_laboratory_service)):
+    """Read price entries linked by laboratory identity, never by category label."""
+    await service.get_laboratory(laboratory_id)
+    query = {"laboratory_id": laboratory_id}
+    if active_only:
+        query["is_active"] = True
+    rows = await service.db.service_prices.find(query).sort("service_name", 1).skip(skip).limit(limit).to_list(limit)
+    return [ServicePrice(**row) for row in rows]
+
+
+async def active_laboratory(service, laboratory_id):
+    laboratory = await service.get_laboratory(laboratory_id)
+    if not laboratory.is_active:
+        raise HTTPException(409, "Laboratory is inactive")
+    return laboratory
+
+
+@laboratories_router.post("/{laboratory_id}/services", response_model=ServicePrice)
+async def create_laboratory_service(laboratory_id: str, body: ServicePriceCreate,
+    current_user: UserInDB = Depends(require_role([UserRole.ADMIN, UserRole.SUPER_ADMIN])),
+    service: LaboratoryService = Depends(get_laboratory_service)):
+    laboratory = await active_laboratory(service, laboratory_id)
+    if body.laboratory_id not in (None, laboratory_id) or body.laboratory_name not in (None, laboratory.name):
+        raise HTTPException(422, "Conflicting laboratory identity")
+    if body.service_type != "regular" or body.components:
+        raise HTTPException(422, "Laboratory services must be individual prices")
+    normalized = body.model_copy(update={"laboratory_id": laboratory.id, "laboratory_name": laboratory.name,
+                                       "category": body.category or "Лаборатория"})
+    return await ServicePriceService(service.db).create_service_price(normalized)
+
+
+@laboratories_router.put("/{laboratory_id}/services/{price_id}", response_model=ServicePrice)
+async def update_laboratory_service(laboratory_id: str, price_id: str, body: ServicePriceUpdate,
+    current_user: UserInDB = Depends(require_role([UserRole.ADMIN, UserRole.SUPER_ADMIN])),
+    service: LaboratoryService = Depends(get_laboratory_service)):
+    laboratory = await active_laboratory(service, laboratory_id)
+    if (body.laboratory_id not in (None, laboratory_id) or body.laboratory_name not in (None, laboratory.name)
+            or body.is_active is not None or body.service_type not in (None, "regular") or body.components is not None):
+        raise HTTPException(422, "Conflicting or unsupported laboratory service update")
+    normalized = body.model_copy(update={"laboratory_id": laboratory.id, "laboratory_name": laboratory.name})
+    return await ServicePriceService(service.db).update_service_price(price_id, normalized, expected_laboratory_id=laboratory.id)
+
+
+@laboratories_router.delete("/{laboratory_id}/services/{price_id}")
+async def delete_laboratory_service(laboratory_id: str, price_id: str,
+    current_user: UserInDB = Depends(require_role([UserRole.ADMIN, UserRole.SUPER_ADMIN])),
+    service: LaboratoryService = Depends(get_laboratory_service)):
+    await service.get_laboratory(laboratory_id)
+    return await ServicePriceService(service.db).delete_service_prices([price_id], expected_laboratory_id=laboratory_id)
 
 
 @laboratories_router.post("", response_model=Laboratory)

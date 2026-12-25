@@ -11,6 +11,7 @@ CLINICAL_COLLECTIONS = (
     'patients', 'doctors', 'appointments', 'documents', 'treatment_plans',
     'consultation_sheets', 'doctor_schedules', 'doctor_monthly_schedules', 'rooms', 'room_schedules',
     'materials', 'inventories', 'inventory_movements', 'service_prices',
+    'laboratories', 'service_categories', 'specialties', 'payment_types', 'services',
     'crm_leads', 'crm_clients', 'crm_deals', 'crm_contacts', 'crm_tasks',
     'crm_task_titles', 'crm_sources', 'crm_managers', 'crm_funnel_events', 'crm_seed_manifests', 'wazzup_chats', 'wazzup_messages',
     'telephony_calls', 'staff', 'users',

@@ -252,3 +252,164 @@ async def test_real_application_reads_and_existing_wazzup_pipeline(synthetic, mo
         assert saved["direction"] == "outgoing" and saved["text"] == "Synthetic pipeline response"
         chat = await db.wazzup_chats.find_one({"phone":saved["phone"]})
         assert chat and chat["last_message"] == saved["text"]
+
+
+@pytest.mark.asyncio
+async def test_scoped_laboratory_price_and_directory_mutations_on_real_routes(synthetic, monkeypatch):
+    from uuid import uuid4
+    import database
+    from routers import laboratories, services_router, directories, rooms
+    from server import app
+    db, _ = synthetic
+    await seed(db)
+    monkeypatch.setattr(database, "db", db)
+    for module in (laboratories, services_router, directories, rooms):
+        monkeypatch.setattr(module, "db", db)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=API_ORIGIN) as client:
+        readonly=await create(client, ["laboratories"])
+        limited=await create(client, ["laboratory_create","laboratory_edit","laboratories"])
+        full=await create(client, ["laboratories","laboratory_create","laboratory_edit","laboratory_delete",
+            "price_list","price_create","price_edit","price_delete","directory_create","directory_edit","directory_delete",
+            "room_create","room_edit","room_delete"])
+        async def call(token, tool, arguments):
+            return await client.post(PORTAL_CALL_PATH, headers=token_header(token),
+                                     json={"name":tool,"arguments":arguments})
+        def args(resource, **kwargs):
+            return {"resource":resource,"operation_id":str(uuid4()),**kwargs}
+        async def success(tool, arguments, token=None):
+            result=await call(token or full["token"],tool,arguments)
+            assert result.status_code==200,(tool,result.text)
+            return result.json()["result"]
+        bad=await call(readonly["token"],"create_laboratory",args("laboratory",data={"name":"Synthetic"}))
+        assert bad.status_code==403
+        command=args("laboratory",data={"name":"Synthetic Lab A"})
+        lab=await success("create_laboratory",command,limited["token"])
+        assert lab["status"]=="created"
+        duplicate=await success("create_laboratory",command,limited["token"])
+        assert duplicate["duplicate"] and duplicate["id"]==lab["id"]
+        assert await db.laboratories.count_documents({})==1
+        lab2=await success("create_laboratory",args("laboratory",data={"name":"Synthetic Lab B"}))
+        sample=await success("create_laboratory",args("laboratory_service",laboratory_id=lab["id"],
+                   data={"service_name":"Synthetic test","price":1200,"category":"Blood"}))
+        price=await db.service_prices.find_one({"id":sample["id"]})
+        assert price["laboratory_id"]==lab["id"] and price["laboratory_name"]=="Synthetic Lab A" and price["category"]=="Blood"
+        # Same analysis name/category in a different lab is not a duplicate;
+        # the same name/category within the same lab is.
+        other=await success("create_laboratory",args("laboratory_service",laboratory_id=lab2["id"],
+                   data={"service_name":"Synthetic test","price":1900,"category":"Blood"}))
+        repeated=await call(full["token"],"create_laboratory",args("laboratory_service",laboratory_id=lab2["id"],
+                   data={"service_name":"Synthetic test","price":1900,"category":"Blood"}))
+        assert repeated.status_code==400
+        wrong_lab=await call(full["token"],"update_laboratory",args("laboratory_service",id=sample["id"],laboratory_id=lab2["id"],data={"price":9999}))
+        assert wrong_lab.status_code==404
+        await success("update_laboratory",args("laboratory_service",id=sample["id"],laboratory_id=lab["id"],data={"price":1500,"category":"Different category"}))
+        price=await db.service_prices.find_one({"id":sample["id"]})
+        assert price["price"]==1500 and price["laboratory_id"]==lab["id"] and price["category"]=="Different category"
+        forbidden=await call(limited["token"],"delete_laboratory",args("laboratory_service",id=sample["id"],laboratory_id=lab["id"],confirmed=True))
+        assert forbidden.status_code==403
+        listed=await success("read_laboratories",{"resource":"laboratory_services","path":{"laboratory_id":lab["id"]}})
+        assert [item["id"] for item in listed]==[sample["id"]]
+        empty=await success("read_laboratories",{"resource":"laboratory_services","path":{"laboratory_id":lab2["id"]}})
+        assert [item["id"] for item in empty]==[other["id"]]
+        # General price group can create/modify directory price entries, with lab identity verified by server.
+        generic=await success("create_price",args("price",data={"service_name":"Synthetic service","price":1000}))
+        from services.laboratory_service import LaboratoryService
+        from services.service_price_service import ServicePriceService
+        assert (await LaboratoryService(db).get_laboratory_statistics())["total_services"]==2
+        assert (await ServicePriceService(db).get_lab_price_statistics())["total_count"]==2
+        await success("update_price",args("price",id=generic["id"],data={"price":2000,"laboratory_id":lab2["id"]}))
+        assert (await LaboratoryService(db).get_laboratory_statistics())["total_services"]==3
+        assert (await ServicePriceService(db).get_lab_price_statistics())["total_count"]==3
+        assert (await db.service_prices.find_one({"id":generic["id"]}))["laboratory_name"]=="Synthetic Lab B"
+        injected=await call(full["token"],"update_price",args("price",id=generic["id"],data={"is_active":False}))
+        assert injected.status_code==422
+        package=await success("create_price",args("price",data={"service_name":"Synthetic complex","price":2200,"service_type":"complex","components":[{"service_id":generic["id"],"quantity":1}]}))
+        blocked=await call(full["token"],"delete_price",args("price",id=generic["id"],confirmed=True))
+        assert blocked.status_code==409
+        await success("delete_price",args("price",id=package["id"],confirmed=True))
+        await success("delete_price",args("price",id=generic["id"],confirmed=True))
+        assert (await db.service_prices.find_one({"id":generic["id"]}))["is_active"] is False
+        unconfirmed=await call(full["token"],"delete_laboratory",args("laboratory_service",id=sample["id"],laboratory_id=lab["id"],confirmed=False))
+        assert unconfirmed.status_code==422
+        await success("delete_laboratory",args("laboratory_service",id=sample["id"],laboratory_id=lab["id"],confirmed=True))
+        await success("delete_laboratory",args("laboratory",id=lab["id"],confirmed=True))
+        assert (await db.laboratories.find_one({"id":lab["id"]}))["is_active"] is False
+        assert (await db.service_prices.find_one({"id":sample["id"]}))["is_active"] is False
+        for resource,col in [("category","service_categories"),("specialty","specialties"),("payment_type","payment_types")]:
+            created=await success("create_directory",args(resource,data={"name":"Synthetic "+resource}))
+            await success("update_directory",args(resource,id=created["id"],data={"description":"updated"}))
+            await success("delete_directory",args(resource,id=created["id"],confirmed=True))
+            assert (await db[col].find_one({"id":created["id"]}))["is_active"] is False
+        room=await success("create_room",args("room",data={"name":"Synthetic room"}))
+        await success("update_room",args("room",id=room["id"],data={"description":"updated"}))
+        await success("delete_room",args("room",id=room["id"],confirmed=True))
+        assert (await db.rooms.find_one({"id":room["id"]}))["is_active"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(importlib.util.find_spec("mcp.server.streamable_http_manager") is None, reason="modern MCP SDK")
+async def test_catalog_mutation_tools_through_mcp_wire(synthetic, monkeypatch):
+    from uuid import uuid4
+    import database
+    from routers import laboratories
+    from server import app
+    from tools.finance_mcp.http_server import create_http_app, MCP_PATH
+    db,_=synthetic
+    await seed(db)
+    monkeypatch.setattr(database,"db",db)
+    monkeypatch.setattr(laboratories,"db",db)
+    backend=httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=backend,base_url=API_ORIGIN) as client:
+        key=await create(client,["laboratories","laboratory_create","laboratory_delete"])
+    sidecar=create_http_app(BINDING,api_transport=backend)
+    async with sidecar.router.lifespan_context(sidecar),httpx.AsyncClient(transport=httpx.ASGITransport(app=sidecar),
+        base_url=API_ORIGIN,headers={**token_header(key["token"]),"Accept":"application/json, text/event-stream",
+        "MCP-Protocol-Version":"2025-06-18"}) as client:
+        async def rpc(method, params):
+            result=await client.post(MCP_PATH,json={"jsonrpc":"2.0","id":1,"method":method,"params":params})
+            assert result.status_code==200,result.text
+            return result.json()["result"]
+        tools={item["name"]:item for item in (await rpc("tools/list",{}))["tools"]}
+        assert set(tools)=={"read_laboratories","create_laboratory","delete_laboratory"}
+        assert tools["read_laboratories"]["annotations"]["readOnlyHint"]
+        assert not tools["create_laboratory"]["annotations"]["readOnlyHint"]
+        assert tools["delete_laboratory"]["annotations"]["destructiveHint"]
+        body={"resource":"laboratory","operation_id":str(uuid4()),"data":{"name":"Synthetic wire lab"}}
+        answer=await rpc("tools/call",{"name":"create_laboratory","arguments":body})
+        assert not answer.get("isError"),answer
+        record=json.loads(answer["content"][0]["text"])
+        assert record["status"]=="created"
+        # Revoke write access before the next request; deletion must not occur.
+        await db.mcp_connections.update_one({"_id":key["connection"]["id"]},{"$set":{"sections":["laboratories"]}})
+        denied=await rpc("tools/call",{"name":"delete_laboratory","arguments":{
+            "resource":"laboratory","id":record["id"],"operation_id":str(uuid4()),"confirmed":True}})
+        assert denied["isError"]
+        assert (await db.laboratories.find_one({"id":record["id"]}))["is_active"] is True
+
+
+@pytest.mark.asyncio
+async def test_imported_lab_price_uses_identity_and_category_without_overwriting_general_price(synthetic):
+    from io import BytesIO
+    from openpyxl import Workbook
+    from services.price_import_service import PriceImportService
+    from services.service_price_service import ServicePriceService
+    from models.services import ServicePriceCreate
+    db,_=synthetic
+    normal=await ServicePriceService(db).create_service_price(ServicePriceCreate(
+        service_name="Synthetic B12",category="General",price=100))
+    wb=Workbook()
+    wb.active.append(["Название","Цена"])
+    wb.active.append(["Synthetic B12",5100])
+    stream=BytesIO()
+    wb.save(stream)
+    content=stream.getvalue()
+    importer=PriceImportService(db)
+    lab={"id":"synthetic-lab","name":"Synthetic Laboratory"}
+    first=await importer.import_file(content,"synthetic.xlsx",laboratory=lab)
+    assert first["services"]["created"]==1
+    imported=await db.service_prices.find_one({"laboratory_id":lab["id"]})
+    assert imported["laboratory_name"]==lab["name"] and imported["category"]==lab["name"]
+    assert imported["price"]==5100
+    assert (await db.service_prices.find_one({"id":normal.id}))["price"]==100
+    repeat=await importer.import_file(content,"synthetic.xlsx",laboratory=lab)
+    assert repeat["services"]["skipped"]==1 and await db.service_prices.count_documents({})==2

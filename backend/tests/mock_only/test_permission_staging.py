@@ -109,9 +109,13 @@ async def test_legacy_admin_operational_compatibility_and_explicit_override(loca
         for identity in ['limited-admin-compat', 'crm-marketer-compat']:
             current, limited = await login(client, identity)
             assert 'finance_edit' not in current['user']['permissions'] and 'staff_edit' not in current['user']['permissions']
-            assert (await client.post('/api/treatment-plans/synthetic-plan/service-rows/synthetic-row/receipts', headers=limited, json={})).status_code == 403
+            # The current narrow receipt policy is independent of finance_edit:
+            # staff with patients_view may collect an existing treatment payment;
+            # a CRM-only actor still may not access the patient receipt.
+            expected_receipt = 200 if identity == 'limited-admin-compat' else 403
+            assert (await client.post('/api/treatment-plans/synthetic-plan/service-rows/synthetic-row/receipts', headers=limited, json={})).status_code == expected_receipt
             assert (await client.put('/api/staff/' + created.json()['id'], headers=limited, json={'full_name': 'Must not save'})).status_code == 403
-        assert writer.await_count == 1
+        assert writer.await_count == 2
     assert db.users.rows[:len(original)] == original  # No migration of existing accounts.
 
 
