@@ -111,7 +111,7 @@ const Navigation = ({
           return null;
         })}
       </div>
-      {user?.role==="super_admin"&&user?.is_active!==false&&<div className="border-t border-curai-border pt-2"><NavigationItem label="Маркетплейс" icon="marketplace" collapsed={collapsed} active={activeTab==="marketplace"} onClick={()=>handleTabClick("marketplace")}/></div>}
+      {user?.role==="super_admin"&&user?.is_active!==false&&<div className="curai-sidebar-marketplace border-t border-curai-border"><NavigationItem label="Маркетплейс" icon="marketplace" collapsed={collapsed} active={activeTab==="marketplace"} onClick={()=>handleTabClick("marketplace")}/></div>}
       <div className="curai-sidebar-footer"><NavigationItem label={sidebarOpen ? 'Свернуть меню' : 'Развернуть меню'} icon={sidebarOpen ? 'collapse' : 'expand'} collapsed={collapsed} expanded={sidebarOpen} onClick={toggleSidebar} /></div>
     </nav>
   </>;

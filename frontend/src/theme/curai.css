@@ -63,6 +63,7 @@
 .curai-sidebar.is-expanded { width: var(--curai-menu-width); }
 .curai-sidebar-toggle { padding: var(--curai-space-12) var(--curai-space-8); }
 .curai-sidebar-items { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 var(--curai-space-8); display: flex; flex-direction: column; gap: var(--curai-space-8); scrollbar-width: thin; }
+.curai-sidebar-marketplace { padding: var(--curai-space-8) var(--curai-space-8) 0; }
 .curai-sidebar-footer { padding: var(--curai-space-16) var(--curai-space-8); }
 .curai-navigation-item {
   width: 100%; min-height: var(--curai-navigation-item-height); display: flex; align-items: center;
