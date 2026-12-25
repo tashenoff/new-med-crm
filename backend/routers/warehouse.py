@@ -7,6 +7,7 @@ from permission_policy import has_permission
 from services.warehouse_ledger import WarehouseLedger, project, stock_rows, redact, fail, today, REASONS, dec
 from services.consultation_archive import ACTIVE_CONSULTATION_PLAN
 from decimal import Decimal
+from services.module_control import require_new_warehouse, warehouse_write
 
 warehouse_router=APIRouter(tags=["Warehouse"])
 
@@ -40,6 +41,7 @@ def show(value,user):
 @warehouse_router.get("/warehouse/state")
 async def state(user:UserInDB=Depends(get_current_active_user)):
     access(user,"warehouse_view")
+    mode=await require_new_warehouse(db,user)
     ledger=WarehouseLedger(db)
     events, materials=await ledger.events(),await ledger.materials()
     _,_,locations,suppliers,units=project(events)
@@ -51,7 +53,7 @@ async def state(user:UserInDB=Depends(get_current_active_user)):
     if scope is not None:
         history=[dict(e,clinical=e.get("clinical") if (e.get("clinical") or {}).get("doctor_id")==user.doctor_id else None, changes=[c for c in e["changes"] if c["location_id"] in scope]) for e in history]
     rooms=await db.rooms.find({"is_active":{"$ne":False}},{"_id":0,"id":1,"name":1}).to_list(None) if manager(user) else []
-    return show(dict(locations=selected,suppliers=list(suppliers.values()) if manager(user) else [],units=units,
+    return show(dict(mode=mode,locations=selected,suppliers=list(suppliers.values()) if manager(user) else [],units=units,
         materials=[dict(id=m["id"],name=m["name"],unit=m.get("unit"),category=m.get("material_type"),is_active=m.get("is_active",True))
                    for m in materials],rows=stock_rows(events,materials,scope),history=list(reversed(history)),
         legacy=[dict(id=m["id"],name=m["name"],unit=m.get("unit"),balance=m.get("balance",0))
@@ -93,14 +95,20 @@ async def record(command:dict=Body(...), user:UserInDB=Depends(get_current_activ
     if kind=="location" and command.get("room_id"):
         if not await db.rooms.find_one({"id":command["room_id"],"is_active":{"$ne":False}}):
             fail("Кабинет не найден")
-    ledger=WarehouseLedger(db)
-    scope=await location_scope(user,await ledger.events())
-    return show(await ledger.record(dict(command),actor(user),scope),user)
+    allowed={"active"}
+    if user.role==UserRole.SUPER_ADMIN and kind in {"location","supplier","unit","opening"}:
+        allowed.add("preparation")
+    async with warehouse_write(db,allowed):
+        ledger=WarehouseLedger(db)
+        scope=await location_scope(user,await ledger.events())
+        return show(await ledger.record(dict(command),actor(user),scope),user)
+
 
 COMPLETION_KINDS={"service_completion","component_completion","session_completion"}
 
 async def clinical_options(plan_id,user):
     access(user,"warehouse_view","warehouse_edit","patients_view","patients_edit")
+    await require_new_warehouse(db,user,clinical=True)
     if not(manager(user) or user.role==UserRole.DOCTOR):
         fail("Нет доступа к расходу на пациента",403)
     plan=await db.treatment_plans.find_one({"id":plan_id,**ACTIVE_CONSULTATION_PLAN})
@@ -165,27 +173,28 @@ async def consume(plan_id:str,command:dict=Body(...),user:UserInDB=Depends(get_c
         fail("Недопустимые поля расхода")
     ledger=WarehouseLedger(db)
     access(user,"warehouse_view","warehouse_edit","patients_view","patients_edit")
-    # Retry of the same confirmed clinical command is idempotent even after the proposal disappears.
-    prior=next((e for e in await ledger.events() if e.get("operation_id")==command.get("operation_id")),None)
-    raw_lines=command.get("lines")
-    if not isinstance(raw_lines,list) or not raw_lines or any(not isinstance(l,dict) or set(l)!={"material_id","quantity"} or not isinstance(l["material_id"],str) for l in raw_lines):
-        fail("Укажите фактический расход каждого материала")
-    if prior and prior["kind"]=="consumption":
-        c=prior["clinical"]
-        if prior["actor_id"]!=user.id or c["plan_id"]!=plan_id or c["event_id"]!=command.get("event_id") or c["appointment_id"]!=command.get("appointment_id"):
-            fail("Повторный идентификатор расхода",409)
-        return show(await ledger.record(dict(kind="consumption",operation_id=command["operation_id"],location_id=prior["location_id"],
-              lines=raw_lines,comment=command.get("comment"),clinical=c),actor(user),{prior["location_id"]}),user)
-    option=next((o for o in await clinical_options(plan_id,user) if o["event_id"]==command.get("event_id")),None)
-    if not option:
-        fail("Расход уже подтверждён или процедура недоступна",409)
-    visit=next((v for v in option["visits"] if v["id"]==command.get("appointment_id")),None)
-    if not visit:
-        fail("Выберите фактический приём с настроенным складом кабинета",409)
-    if len(raw_lines)!=len(option["norms"]) or {l["material_id"] for l in raw_lines}!={n["material_id"] for n in option["norms"]}:
-        fail("Список материалов изменился. Обновите норматив.")
-    context={k:option[k] for k in ("key","event_id","patient_id","patient_name","doctor_id","service_id","service_name","doctor_name","occurrence_id","component_id","service_row_id")}
-    context.update(plan_id=plan_id,appointment_id=visit["id"])
-    return show(await ledger.record(dict(kind="consumption",operation_id=command.get("operation_id"),
-        location_id=visit["location_id"],lines=raw_lines,comment=command.get("comment"),clinical=context),
-        actor(user),{visit["location_id"]}),user)
+    async with warehouse_write(db,{"active"}):
+        # Retry of the same confirmed clinical command is idempotent even after the proposal disappears.
+        prior=next((e for e in await ledger.events() if e.get("operation_id")==command.get("operation_id")),None)
+        raw_lines=command.get("lines")
+        if not isinstance(raw_lines,list) or not raw_lines or any(not isinstance(l,dict) or set(l)!={"material_id","quantity"} or not isinstance(l["material_id"],str) for l in raw_lines):
+            fail("Укажите фактический расход каждого материала")
+        if prior and prior["kind"]=="consumption":
+            c=prior["clinical"]
+            if prior["actor_id"]!=user.id or c["plan_id"]!=plan_id or c["event_id"]!=command.get("event_id") or c["appointment_id"]!=command.get("appointment_id"):
+                fail("Повторный идентификатор расхода",409)
+            return show(await ledger.record(dict(kind="consumption",operation_id=command["operation_id"],location_id=prior["location_id"],
+                  lines=raw_lines,comment=command.get("comment"),clinical=c),actor(user),{prior["location_id"]}),user)
+        option=next((o for o in await clinical_options(plan_id,user) if o["event_id"]==command.get("event_id")),None)
+        if not option:
+            fail("Расход уже подтверждён или процедура недоступна",409)
+        visit=next((v for v in option["visits"] if v["id"]==command.get("appointment_id")),None)
+        if not visit:
+            fail("Выберите фактический приём с настроенным складом кабинета",409)
+        if len(raw_lines)!=len(option["norms"]) or {l["material_id"] for l in raw_lines}!={n["material_id"] for n in option["norms"]}:
+            fail("Список материалов изменился. Обновите норматив.")
+        context={k:option[k] for k in ("key","event_id","patient_id","patient_name","doctor_id","service_id","service_name","doctor_name","occurrence_id","component_id","service_row_id")}
+        context.update(plan_id=plan_id,appointment_id=visit["id"])
+        return show(await ledger.record(dict(kind="consumption",operation_id=command.get("operation_id"),
+            location_id=visit["location_id"],lines=raw_lines,comment=command.get("comment"),clinical=context),
+            actor(user),{visit["location_id"]}),user)

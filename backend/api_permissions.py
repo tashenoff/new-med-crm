@@ -28,6 +28,10 @@ PUBLIC = {
 
 def requirements(path, method, module=''):
     """Return AND requirements; None means deny; () authenticated self-service."""
+    if path == '/api/modules/status' and method in ('GET','HEAD'):
+        return ()
+    if path in ('/api/modules/marketplace','/api/modules/warehouse/transition'):
+        return ('system_settings',)
     if path in ('/api/auth/me', '/api/auth/change-password'):
         return ()
     if path.startswith('/api/staff/') or path == '/api/staff':

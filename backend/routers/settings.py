@@ -8,8 +8,21 @@ from datetime import datetime
 from database import db
 from routers.auth import get_current_active_user
 from models.auth import UserInDB
+from services.module_control import warehouse_write
+from contextlib import asynccontextmanager
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
+
+@asynccontextmanager
+async def protected_reset(collections):
+    related={"materials","rooms","patients","appointments","treatment_plans","doctors","users"}
+    if set(collections)&related:
+        async with warehouse_write(db,{"legacy"}):
+            if await db.warehouse_journal_v1.find_one({}):
+                raise HTTPException(409,"Сброс связанных данных запрещён: складской журнал содержит историю")
+            yield
+    else:
+        yield
 
 class ResetDataRequest(BaseModel):
     collections: List[str]  # Список коллекций для очистки
@@ -113,41 +126,43 @@ async def reset_data(
     if not request.collections:
         raise HTTPException(status_code=400, detail="Не выбраны коллекции для очистки")
     
-    if set(request.collections) & {"materials","rooms","patients","appointments","treatment_plans","doctors","users"} and await db.warehouse_journal_v1.find_one({}):
-        raise HTTPException(409, "Сброс связанных данных запрещён: складской журнал содержит историю")
-    deleted_counts = {}
+    async with protected_reset(request.collections):
+        deleted_counts = {}
 
-    try:
-        for collection_name in request.collections:
-            collection = db[collection_name]
-            
-            # Специальная обработка для коллекции users - сохраняем super_admin
-            if collection_name == "users":
-                result = await collection.delete_many({"role": {"$ne": "super_admin"}})
-            else:
-                result = await collection.delete_many({})
-            
-            deleted_counts[collection_name] = result.deleted_count
-        
-        # Логируем операцию сброса
-        await db["audit_log"].insert_one({
-            "action": "data_reset",
-            "collections": request.collections,
-            "deleted_counts": deleted_counts,
-            "user_id": str(current_user.id),
-            "user_email": current_user.email,
-            "user_name": current_user.full_name,
-            "timestamp": datetime.utcnow()
-        })
-        
-        return ResetDataResponse(
-            success=True,
-            message=f"Успешно очищено {len(request.collections)} коллекций",
-            deleted_counts=deleted_counts
-        )
-        
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Ошибка при сбросе данных: {str(e)}")
+        try:
+            for collection_name in request.collections:
+                collection = db[collection_name]
+
+                # Специальная обработка для коллекции users - сохраняем super_admin
+                if collection_name == "users":
+                    result = await collection.delete_many({"role": {"$ne": "super_admin"}})
+                else:
+                    result = await collection.delete_many({})
+
+                deleted_counts[collection_name] = result.deleted_count
+
+            # Логируем операцию сброса
+            await db["audit_log"].insert_one({
+                "action": "data_reset",
+                "collections": request.collections,
+                "deleted_counts": deleted_counts,
+                "user_id": str(current_user.id),
+                "user_email": current_user.email,
+                "user_name": current_user.full_name,
+                "timestamp": datetime.utcnow()
+            })
+
+            return ResetDataResponse(
+                success=True,
+                message=f"Успешно очищено {len(request.collections)} коллекций",
+                deleted_counts=deleted_counts
+            )
+
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Ошибка при сбросе данных: {str(e)}")
+
 
 @router.delete("/reset-all")
 async def reset_all_data(
@@ -155,45 +170,46 @@ async def reset_all_data(
     current_user: UserInDB = Depends(get_current_active_user)
 ):
     """Сбросить ВСЕ данные (кроме пользователей и базовых справочников)"""
-    
+
     if current_user.role != "super_admin":
         raise HTTPException(status_code=403, detail="Только super_admin может сбросить все данные")
-    
+
     if not confirm:
         raise HTTPException(status_code=400, detail="Требуется подтверждение: confirm=true")
-    
-    if await db.warehouse_journal_v1.find_one({}):
-        raise HTTPException(409, "Полный сброс запрещён: складской журнал содержит историю")
-    deleted_counts = {}
-    
-    try:
-        for collection_name in ALLOWED_COLLECTIONS:
-            collection = db[collection_name]
-            
-            # Специальная обработка для коллекции users - сохраняем super_admin
-            if collection_name == "users":
-                result = await collection.delete_many({"role": {"$ne": "super_admin"}})
-            else:
-                result = await collection.delete_many({})
-            
-            deleted_counts[collection_name] = result.deleted_count
-        
-        # Логируем полный сброс
-        await db["audit_log"].insert_one({
-            "action": "full_data_reset",
-            "collections": ALLOWED_COLLECTIONS,
-            "deleted_counts": deleted_counts,
-            "user_id": str(current_user.id),
-            "user_email": current_user.email,
-            "user_name": current_user.full_name,
-            "timestamp": datetime.utcnow()
-        })
-        
-        return {
-            "success": True,
-            "message": "Все данные успешно сброшены",
-            "deleted_counts": deleted_counts
-        }
-        
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Ошибка при полном сбросе данных: {str(e)}")
+
+    async with protected_reset(ALLOWED_COLLECTIONS):
+        deleted_counts = {}
+
+        try:
+            for collection_name in ALLOWED_COLLECTIONS:
+                collection = db[collection_name]
+
+                # Специальная обработка для коллекции users - сохраняем super_admin
+                if collection_name == "users":
+                    result = await collection.delete_many({"role": {"$ne": "super_admin"}})
+                else:
+                    result = await collection.delete_many({})
+
+                deleted_counts[collection_name] = result.deleted_count
+
+            # Логируем полный сброс
+            await db["audit_log"].insert_one({
+                "action": "full_data_reset",
+                "collections": ALLOWED_COLLECTIONS,
+                "deleted_counts": deleted_counts,
+                "user_id": str(current_user.id),
+                "user_email": current_user.email,
+                "user_name": current_user.full_name,
+                "timestamp": datetime.utcnow()
+            })
+
+            return {
+                "success": True,
+                "message": "Все данные успешно сброшены",
+                "deleted_counts": deleted_counts
+            }
+
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Ошибка при полном сбросе данных: {str(e)}")

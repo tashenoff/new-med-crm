@@ -124,6 +124,7 @@ from routers.insights import insights_router
 from routers.chat import chat_router
 from routers.inventory import inventory_router
 from routers.warehouse import warehouse_router
+from routers.modules import modules_router
 from routers.loyalty import loyalty_router
 from routers.consultations import router as consultations_router
 from routers.wazzup import router as wazzup_router
@@ -157,6 +158,7 @@ app.include_router(insights_router, prefix="/api")
 app.include_router(chat_router, prefix="/api")
 app.include_router(inventory_router, prefix="/api")
 app.include_router(warehouse_router, prefix="/api")
+app.include_router(modules_router, prefix="/api")
 app.include_router(loyalty_router, prefix="/api")
 app.include_router(consultations_router)
 app.include_router(wazzup_router)

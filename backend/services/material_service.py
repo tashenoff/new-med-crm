@@ -37,7 +37,7 @@ class MaterialService:
             raise HTTPException(status_code=404, detail="Материал не найден")
         return Material(**material)
 
-    async def create_material(self, material_data: MaterialCreate) -> Material:
+    async def create_material(self, material_data: MaterialCreate, *, legacy=False) -> Material:
         existing = await self.db.materials.find_one({
             "name": {"$regex": f"^{material_data.name}$", "$options": "i"},
             "is_active": True
@@ -45,19 +45,19 @@ class MaterialService:
         if existing:
             raise HTTPException(status_code=400, detail="Материал с таким именем уже существует")
 
-        if any(getattr(material_data, key) for key in ("start_period","incoming","outgoing","inventory","balance")):
+        if not legacy and any(getattr(material_data, key) for key in ("start_period","incoming","outgoing","inventory","balance")):
             raise HTTPException(422, "Начальный остаток вводится операцией склада")
         material = Material(**material_data.model_dump())
         await self.db.materials.insert_one(material.model_dump())
         return material
 
-    async def update_material(self, material_id: str, material_update: MaterialUpdate) -> Material:
+    async def update_material(self, material_id: str, material_update: MaterialUpdate, *, legacy=False) -> Material:
         update_dict = material_update.model_dump(exclude_none=True)
         if not update_dict:
             raise HTTPException(status_code=400, detail="Нет полей для обновления")
-        if set(update_dict) & {"start_period","incoming","outgoing","inventory","balance"}:
+        if not legacy and set(update_dict) & {"start_period","incoming","outgoing","inventory","balance"}:
             raise HTTPException(422, "Остаток изменяется только складской операцией")
-        if "unit" in update_dict:
+        if not legacy and "unit" in update_dict:
             current = await self.db.materials.find_one({"id": material_id})
             if current and current.get("unit") and current["unit"] != update_dict["unit"]:
                 raise HTTPException(409, "Единица учёта существующего материала неизменна; создайте новую карточку")

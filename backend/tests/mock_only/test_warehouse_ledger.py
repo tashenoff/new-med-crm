@@ -19,6 +19,7 @@ def cmd(kind,**kw):
     return dict(kind=kind,operation_id=str(uuid4()),**kw)
 
 async def prepare(db):
+    await db.clinic_modules.insert_one({"_id":"warehouse_v2","mode":"active","revision":0,"active_writes":0})
     await db.materials.insert_many([{"id":"m","name":"Anesthetic","unit":"ml","is_active":True,"warehouses":[{"warehouse_name":"main","min_stock":30}],"balance":0},
                                   {"id":"g","name":"Gloves","unit":"pcs","is_active":True}])
     ledger=WarehouseLedger(db)

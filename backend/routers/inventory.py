@@ -13,6 +13,7 @@ from database import db
 from services.inventory_service import InventoryService
 from services.warehouse_ledger import WarehouseLedger, stock_rows
 from routers.warehouse import location_scope
+from services.module_control import module_mode,new_warehouse_visible,warehouse_write
 
 inventory_router = APIRouter(tags=["Inventory"])
 
@@ -29,6 +30,8 @@ async def list_inventories(
     service: InventoryService = Depends(get_inventory_service)
 ):
     """Получить список инвентаризаций с фильтрами"""
+    if await module_mode(db)=="paused":
+        raise HTTPException(409,"Склад приостановлен")
     return await service.get_inventories(warehouse=warehouse, status=status)
 
 
@@ -39,6 +42,8 @@ async def get_inventory(
     service: InventoryService = Depends(get_inventory_service)
 ):
     """Получить инвентаризацию по ID"""
+    if await module_mode(db)=="paused":
+        raise HTTPException(409,"Склад приостановлен")
     return await service.get_inventory(inventory_id)
 
 
@@ -49,7 +54,8 @@ async def create_inventory(
     service: InventoryService = Depends(get_inventory_service)
 ):
     """Создать новую инвентаризацию"""
-    raise HTTPException(409, "Используйте новую инвентаризацию склада. Старые документы доступны для чтения.")
+    async with warehouse_write(db,{"legacy"}):
+        return await service.create_inventory(inventory_data,created_by=current_user.email,employee_name=current_user.full_name)
 
 
 @inventory_router.put("/inventories/{inventory_id}", response_model=Inventory)
@@ -60,7 +66,8 @@ async def update_inventory(
     service: InventoryService = Depends(get_inventory_service)
 ):
     """Обновить инвентаризацию"""
-    raise HTTPException(409, "Старые документы доступны только для чтения. Используйте новую инвентаризацию.")
+    async with warehouse_write(db,{"legacy"}):
+        return await service.update_inventory(inventory_id,inventory_update)
 
 
 @inventory_router.delete("/inventories/{inventory_id}")
@@ -70,7 +77,8 @@ async def delete_inventory(
     service: InventoryService = Depends(get_inventory_service)
 ):
     """Удалить инвентаризацию"""
-    raise HTTPException(409, "История инвентаризации не удаляется")
+    async with warehouse_write(db,{"legacy"}):
+        return await service.delete_inventory(inventory_id)
 
 
 @inventory_router.get("/materials/needs-attention", response_model=List[MaterialNeedsAttention])
@@ -79,6 +87,11 @@ async def get_materials_needing_attention(
     service: InventoryService = Depends(get_inventory_service)
 ):
     """Получить список материалов, требующих внимания (остаток ниже минимума)"""
+    mode=await module_mode(db)
+    if mode=="paused":
+        raise HTTPException(409,"Склад приостановлен")
+    if not new_warehouse_visible(mode,current_user):
+        return await service.get_materials_needing_attention()
     ledger=WarehouseLedger(db)
     events=await ledger.events()
     scope=await location_scope(current_user,events)

@@ -16,6 +16,8 @@ from services.material_service import MaterialService
 from services.warehouse_ledger import WarehouseLedger, project, stock_rows
 from routers.warehouse import location_scope
 from decimal import Decimal
+from fastapi import HTTPException
+from services.module_control import module_mode, new_warehouse_visible, warehouse_write
 
 materials_router = APIRouter(tags=["Materials"])
 
@@ -26,6 +28,11 @@ def get_material_service():
 
 async def projected_materials(service, user, status, search):
     materials = await service.get_materials(status=status, search=search)
+    mode=await module_mode(db)
+    if mode=="paused":
+        raise HTTPException(409,"Склад приостановлен")
+    if not new_warehouse_visible(mode,user):
+        return materials
     ledger = WarehouseLedger(db)
     events = await ledger.events()
     scope = await location_scope(user, events)
@@ -63,7 +70,8 @@ async def create_material(
     service: MaterialService = Depends(get_material_service)
 ):
     """Создать новый материал"""
-    return await service.create_material(material_data)
+    async with warehouse_write(db,{"legacy","active","preparation"} if current_user.role==UserRole.SUPER_ADMIN else {"legacy","active"}) as mode:
+        return await service.create_material(material_data,legacy=mode=="legacy")
 
 
 @materials_router.put("/materials/{material_id}", response_model=Material)
@@ -74,7 +82,8 @@ async def update_material(
     service: MaterialService = Depends(get_material_service)
 ):
     """Обновить материал"""
-    return await service.update_material(material_id, material_update)
+    async with warehouse_write(db,{"legacy","active","preparation"} if current_user.role==UserRole.SUPER_ADMIN else {"legacy","active"}) as mode:
+        return await service.update_material(material_id, material_update,legacy=mode=="legacy")
 
 
 @materials_router.delete("/materials/{material_id}")
@@ -84,17 +93,20 @@ async def delete_material(
     service: MaterialService = Depends(get_material_service)
 ):
     """Удалить материал (soft delete)"""
-    ledger=WarehouseLedger(db)
-    events=await ledger.events()
-    lots, balances, *_ = project(events)
-    if any(q>0 and lots[lid]["material_id"]==material_id for (_,lid),q in balances.items()):
-        from fastapi import HTTPException
-        raise HTTPException(409, "Сначала оформите движение оставшегося материала")
-    m=await service.get_material(material_id)
-    if m.balance and not any(c["material_id"]==material_id for e in events if e["kind"]=="opening" for c in e.get("counts",[])):
-        from fastapi import HTTPException
-        raise HTTPException(409, "Сначала сверить старый остаток")
-    return await service.delete_material(material_id, deleted_by=current_user.email)
+    async with warehouse_write(db,{"legacy","active","preparation"} if current_user.role==UserRole.SUPER_ADMIN else {"legacy","active"}) as mode:
+        if mode=="legacy":
+            return await service.delete_material(material_id,deleted_by=current_user.email)
+        ledger=WarehouseLedger(db)
+        events=await ledger.events()
+        lots, balances, *_ = project(events)
+        if any(q>0 and lots[lid]["material_id"]==material_id for (_,lid),q in balances.items()):
+            from fastapi import HTTPException
+            raise HTTPException(409, "Сначала оформите движение оставшегося материала")
+        m=await service.get_material(material_id)
+        if m.balance and not any(c["material_id"]==material_id for e in events if e["kind"]=="opening" for c in e.get("counts",[])):
+            from fastapi import HTTPException
+            raise HTTPException(409, "Сначала сверить старый остаток")
+        return await service.delete_material(material_id, deleted_by=current_user.email)
 
 
 @materials_router.post("/materials/{material_id}/restore", response_model=Material)
@@ -104,7 +116,8 @@ async def restore_material(
     service: MaterialService = Depends(get_material_service)
 ):
     """Восстановить удалённый материал"""
-    return await service.restore_material(material_id)
+    async with warehouse_write(db,{"legacy","active","preparation"} if current_user.role==UserRole.SUPER_ADMIN else {"legacy","active"}):
+        return await service.restore_material(material_id)
 
 
 @materials_router.get("/materials/export")
