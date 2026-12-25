@@ -16,7 +16,9 @@ from pathlib import Path
 
 TEMPLATE_SCOPE = "finance.summary.read"
 EXTRA_SCOPES = ("finance.amounts_due.read", "finance.breakdown.read", "finance.services_rendered.read")
-MAX_GRANTS = 5  # must match len(reporting.live_access.ROUTES)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
+from reporting.registry import REGISTRY
+MAX_GRANTS = len(REGISTRY)  # existing P0 list remains intentionally limited to finance
 FIELDS = frozenset(
     {
         "token_sha256",

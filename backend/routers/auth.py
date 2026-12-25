@@ -85,6 +85,12 @@ def create_access_token(data: dict, expires_delta: timedelta = None):
     return encoded_jwt
 
 async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security), db: AsyncIOMotorDatabase = Depends(get_database)):
+    # Internal MCP gateway uses an ephemeral, request-local scoped principal.
+    # Normal external bearer credentials still go through JWT and hydration.
+    from reporting.internal_principal import get_internal_user
+    scoped_user = get_internal_user(credentials.credentials)
+    if scoped_user is not None:
+        return scoped_user
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",

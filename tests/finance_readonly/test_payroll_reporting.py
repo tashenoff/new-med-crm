@@ -197,7 +197,8 @@ class PayrollTests(unittest.IsolatedAsyncioTestCase):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
                     from tools.finance_mcp.core import ALL_TOOLS
-                    self.assertEqual([tool.name for tool in (await session.list_tools()).tools], list(ALL_TOOLS))
+                    self.assertEqual([tool.name for tool in (await session.list_tools()).tools],
+                                     [name for name in ALL_TOOLS if not demo or name != "get_warehouse_summary"])
                     result = await session.call_tool(PAYROLL_TOOL, PERIOD)
                     if demo:
                         self.assertFalse(result.isError)

@@ -1,8 +1,4 @@
-"""Read-only evidence of resolver compatibility; all identities/grants are memory-only.
-
-This documents the unchanged reporting resolver, not an authorization workaround.
-No production resolver/grant store/configuration is changed or read.
-"""
+"""Explicit permission lists must also be enforced by MCP. Synthetic identities only."""
 from datetime import datetime, timezone
 from hashlib import sha256
 from types import SimpleNamespace
@@ -59,19 +55,20 @@ async def test_crm_only_marketer_cannot_use_finance_even_with_fabricated_grant()
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('role', ['admin', 'super_admin'])
-async def test_known_explicit_admin_mismatch_is_conditional_on_a_separate_valid_grant(role):
+async def test_explicit_admin_permissions_are_not_expanded_by_mcp(role):
     member, db, store, request = fixture(role, ['crm_view'])
     assert effective_permissions(member) == ['crm_view']
     context = await LiveResolver(db, BINDING, store, PATH)(request)
-    assert authorize(context).clinic_id == BINDING.clinic_id
-    # Removing the in-memory grant denies access even though role defaults exist.
+    with pytest.raises(ReportError):
+        authorize(context)
+    # Removing the separate grant also denies access.
     with pytest.raises(ReportError):
         await LiveResolver(db, BINDING, SimpleNamespace(read=lambda: []), PATH)(request)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('role', ['marketer', 'admin', 'super_admin'])
-async def test_unchanged_reporting_resolver_never_invents_payroll(role):
+async def test_reporting_resolver_never_invents_payroll(role):
     member, db, store, request = fixture(role, ['crm_view'])
     context = await LiveResolver(db, BINDING, store, PAYROLL_PATH)(request)
     with pytest.raises(ReportError):

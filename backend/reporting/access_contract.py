@@ -1,23 +1,20 @@
 """FastAPI-free contract shared by the CRM route and external MCP client."""
-from typing import Literal
+from pydantic import StrictStr, field_validator
 
 from .contract import ClosedModel, Scope
+from .registry import ALL_TOOLS
+from .modules.finance import FINANCE_TOOL, BREAKDOWN_TOOL, AMOUNTS_DUE_TOOL, SERVICES_RENDERED_TOOL, PAYROLL_TOOL
 
 ACCESS_PATH = "/api/reporting/access"
-FINANCE_TOOL = "get_finance_summary"
-BREAKDOWN_TOOL = "get_finance_breakdown"
-AMOUNTS_DUE_TOOL = "get_amounts_due"
-SERVICES_RENDERED_TOOL = "get_services_rendered"
-PAYROLL_TOOL = "get_payroll_summary"
-ALL_TOOLS = (FINANCE_TOOL, BREAKDOWN_TOOL, AMOUNTS_DUE_TOOL, SERVICES_RENDERED_TOOL, PAYROLL_TOOL)
 
 
 class AccessEnvelope(ClosedModel):
     scope: Scope
-    allowed_tools: tuple[Literal[
-        "get_finance_summary",
-        "get_finance_breakdown",
-        "get_amounts_due",
-        "get_services_rendered",
-        "get_payroll_summary",
-    ], ...]
+    allowed_tools: tuple[StrictStr, ...]
+
+    @field_validator("allowed_tools")
+    @classmethod
+    def known_unique_names(cls, names):
+        if not names or len(names) != len(set(names)) or set(names) - set(ALL_TOOLS):
+            raise ValueError("unknown or repeated tool")
+        return names

@@ -20,13 +20,18 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from reporting.contract import ReportError, parse_period
+from reporting.contract import ReportError
+from reporting.registry import REGISTRY
+from reporting.portal_catalog import PORTAL_TOOLS, PORTAL_TOKEN_PREFIX
+from .portal_client import portal_access, portal_call
 from reporting.live_access import AGENT_ID, API_ORIGIN, PAPERCLIP_RUNTIME
 from .core import ALL_TOOLS, unique_object
 from .live_client import bound_adapter
 from .remote_access import check_access
 from .server import build_server
 from reporting.grok_oauth import RESOURCE_PATH
+
+KNOWN_TOOLS = frozenset(ALL_TOOLS) | frozenset(PORTAL_TOOLS)
 
 MCP_PATH = "/api/reporting/mcp"
 MAX_REQUEST_BYTES = 16_384
@@ -52,14 +57,19 @@ class RequestAdapter:
         return context.allowed_tools
 
     async def call(self, name, arguments):
-        if name not in ALL_TOOLS:
+        if name not in KNOWN_TOOLS:
             raise ReportError("UNKNOWN_TOOL")
-        parse_period(arguments)
+        if name in REGISTRY:
+            REGISTRY[name].parse(arguments)
         context = active_call.get()
         if context is None:
             raise ReportError("AUTH_REQUIRED")
         if name not in context.allowed_tools:
             raise ReportError("FORBIDDEN")
+        if context.credential.startswith(PORTAL_TOKEN_PREFIX):
+            async with httpx.AsyncClient(base_url=API_ORIGIN, headers={"Authorization": "Bearer " + context.credential},
+                    timeout=20, trust_env=False, follow_redirects=False, transport=self.transport) as client:
+                return await portal_call(client, name, arguments)
         # The backend resolver rechecks the current grant/owner for this exact tool.
         # Each HTTP request owns its client/token; there is no shared credential/session.
         async with bound_adapter(self.binding, context.credential, transport=self.transport) as adapter:
@@ -90,9 +100,9 @@ class GuardedEndpoint:
         if invalid is not None:
             return await refuse(invalid.status_code, "TRANSPORT_REJECTED")
         authorization = request.headers.getlist("authorization")
-        if len(authorization) != 1 or not re.fullmatch(r"Bearer (?:mcr|mgo)_[A-Za-z0-9_-]{43}", authorization[0], re.ASCII):
+        if len(authorization) != 1 or not re.fullmatch(r"Bearer (?:mcr|mgo|mcpk)_[A-Za-z0-9_-]{43}", authorization[0], re.ASCII):
             return await refuse(401, "AUTH_REQUIRED")
-        if request.headers.get("origin") == "https://grok.com" and not authorization[0].startswith("Bearer mgo_"):
+        if request.headers.get("origin") == "https://grok.com" and authorization[0].startswith("Bearer mcr_"):
             return await refuse(403, "FORBIDDEN")
         if self.binding is None:
             return await refuse(503, "REPORTING_UNCONFIGURED")
@@ -114,7 +124,8 @@ class GuardedEndpoint:
             credential = authorization[0][7:]
             async with httpx.AsyncClient(base_url=API_ORIGIN, headers={"Authorization": authorization[0]},
                     timeout=10, trust_env=False, follow_redirects=False, transport=self.transport) as client:
-                names = await check_access(client, self.binding, grok=credential.startswith("mgo_"))
+                names = (await portal_access(client) if credential.startswith(PORTAL_TOKEN_PREFIX)
+                         else await check_access(client, self.binding, grok=credential.startswith("mgo_")))
         except ReportError as error:
             return await refuse(error.status, error.code)
         except Exception:
@@ -142,7 +153,7 @@ class GuardedEndpoint:
                 types.ClientNotification.model_validate(message)
             if method == "tools/call":
                 name = message["params"]["name"]
-                code = "UNKNOWN_TOOL" if name not in ALL_TOOLS else ("FORBIDDEN" if name not in names else None)
+                code = "UNKNOWN_TOOL" if name not in KNOWN_TOOLS else ("FORBIDDEN" if name not in names else None)
                 if code:
                     return await JSONResponse({"jsonrpc": "2.0", "id": message["id"],
                         "result": {"isError": True, "content": [{"type": "text", "text": code}]}})(scope, receive, send_no_store)
@@ -171,7 +182,7 @@ def create_http_app(binding=None, *, api_transport=None, allowed_hosts=None, all
         raise ReportError("REPORTING_UNCONFIGURED")
     security = TransportSecuritySettings(enable_dns_rebinding_protection=True,
         allowed_hosts=list(allowed_hosts) if allowed_hosts is not None else ["medcrm.duckdns.org"],
-        allowed_origins=list(allowed_origins) if allowed_origins is not None else ["https://paperclips.duckdns.org", "https://grok.com"])
+        allowed_origins=list(allowed_origins) if allowed_origins is not None else ["https://paperclips.duckdns.org", "https://grok.com", "https://chatgpt.com"])
     server = build_server(RequestAdapter(binding, api_transport), connected=True)
     manager = StreamableHTTPSessionManager(server, json_response=True, stateless=True,
         security_settings=security, max_request_body_size=MAX_REQUEST_BYTES, max_sessions=1)

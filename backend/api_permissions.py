@@ -280,6 +280,8 @@ def install_api_permissions(app):
         if not isinstance(route, APIRoute) or not route.path.startswith('/api/'):
             continue
         module = route.endpoint.__module__
+        if module == 'mcp_portal.api':
+            continue  # Marketplace verifies super-admin; gateway verifies scoped MCP credential and clinic.
         if module.startswith('reporting.'):
             continue  # Existing MCP/grant enforcement is intentionally untouched.
         protected_methods = set(route.methods) - {m for m, p in PUBLIC if p == route.path}

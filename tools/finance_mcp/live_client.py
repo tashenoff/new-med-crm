@@ -7,7 +7,8 @@ import httpx
 from reporting.contract import ReportError, Scope
 from reporting.live_access import API_ORIGIN, AGENT_ID, PAPERCLIP_RUNTIME
 from reporting.grok_oauth import CLIENT_ID
-from .core import Adapter, AmountsDueApi, BreakdownApi, FinanceApi, PayrollApi, ServicesRenderedApi
+from .core import Adapter, ReportApi
+from reporting.registry import REGISTRY
 
 
 @asynccontextmanager
@@ -19,6 +20,4 @@ async def bound_adapter(binding, credential, *, transport=None):
                   clinic_id=binding.clinic_id)
     async with httpx.AsyncClient(base_url=API_ORIGIN, headers={"Authorization": "Bearer " + credential},
             timeout=10, trust_env=False, follow_redirects=False, transport=transport) as client:
-        yield Adapter(FinanceApi(client, scope), PayrollApi(client, scope),
-                      BreakdownApi(client, scope), AmountsDueApi(client, scope),
-                      ServicesRenderedApi(client, scope))
+        yield Adapter(apis={name: ReportApi(client, scope, spec) for name, spec in REGISTRY.items()})

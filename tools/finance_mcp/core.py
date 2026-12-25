@@ -4,26 +4,14 @@ import json
 import httpx
 from pydantic import ValidationError
 
-from reporting.amounts_due import AmountsDueEnvelope, PATH as AMOUNTS_DUE_PATH, MAX_RESPONSE_BYTES as AMOUNTS_DUE_MAX
-from reporting.breakdown import FinanceBreakdownEnvelope, PATH as BREAKDOWN_PATH, MAX_RESPONSE_BYTES as BREAKDOWN_MAX
-from reporting.contract import Envelope, MAX_RESPONSE_BYTES, PATH, ReportError, parse_period
-from reporting.payroll import PayrollEnvelope, PATH as PAYROLL_PATH
-from reporting.services_rendered import (
-    ServicesRenderedEnvelope, PATH as SERVICES_RENDERED_PATH,
-    MAX_RESPONSE_BYTES as SERVICES_RENDERED_MAX,
+from reporting.contract import ReportError
+from reporting.registry import REGISTRY, ALL_TOOLS
+from reporting.tool_spec import PERIOD_SCHEMA as INPUT_SCHEMA
+from reporting.modules.finance import (
+    FINANCE_TOOL as TOOL_NAME, BREAKDOWN_TOOL, AMOUNTS_DUE_TOOL, SERVICES_RENDERED_TOOL, PAYROLL_TOOL,
 )
 
-TOOL_NAME = "get_finance_summary"
-BREAKDOWN_TOOL = "get_finance_breakdown"
-AMOUNTS_DUE_TOOL = "get_amounts_due"
-SERVICES_RENDERED_TOOL = "get_services_rendered"
-PAYROLL_TOOL = "get_payroll_summary"
-ALL_TOOLS = (TOOL_NAME, BREAKDOWN_TOOL, AMOUNTS_DUE_TOOL, SERVICES_RENDERED_TOOL, PAYROLL_TOOL)
 MARKER = "new-med-finance-synthetic-v1"
-INPUT_SCHEMA = {"type": "object", "additionalProperties": False,
-    "properties": {"date_from": {"type": "string", "format": "date"},
-                   "date_to": {"type": "string", "format": "date"}},
-    "required": ["date_from", "date_to"]}
 
 
 def unique_object(pairs):
@@ -35,18 +23,17 @@ def unique_object(pairs):
     return result
 
 
-class FinanceApi:
-    path = PATH
-    envelope_type = Envelope
-    max_bytes = MAX_RESPONSE_BYTES
-    def __init__(self, client, binding, *, synthetic_only=False):
-        # client/binding may only be supplied by trusted host code, never model arguments.
+class ReportApi:
+    def __init__(self, client, binding, spec, *, synthetic_only=False):
+        # Both bindings and descriptors are trusted host code, never model arguments.
         self.client, self.binding, self.synthetic_only = client, binding, synthetic_only
+        self.spec = spec
+        self.path, self.envelope_type, self.max_bytes = spec.path, spec.envelope, spec.max_bytes
 
     async def read(self, period):
         try:
             async with self.client.stream("GET", self.path,
-                    params={"date_from": period.date_from, "date_to": period.date_to}, follow_redirects=False) as response:
+                    params=self.spec.query(period), follow_redirects=False) as response:
                 errors = {401: "AUTH_REQUIRED", 403: "FORBIDDEN", 409: "INCOMPLETE_ACCOUNTING"}
                 if response.status_code in errors:
                     raise ReportError(errors[response.status_code])
@@ -65,7 +52,7 @@ class FinanceApi:
             envelope = self.envelope_type.model_validate_json(json.dumps(payload))
             if envelope.scope != self.binding:
                 raise ReportError("FORBIDDEN")
-            if envelope.report.period != period:
+            if not self.spec.matches(envelope.report, period):
                 raise ReportError("SOURCE_CONTRACT_INVALID")
             if self.synthetic_only and envelope.report.data_source != "synthetic_demo":
                 raise ReportError("SOURCE_CONTRACT_INVALID")
@@ -78,64 +65,50 @@ class FinanceApi:
             raise ReportError("SOURCE_UNAVAILABLE") from None
 
 
+# Compatibility imports for existing stdio demos/tests. Live registration is generic.
+class FinanceApi(ReportApi):
+    tool_name = TOOL_NAME
+    def __init__(self, client, binding, *, synthetic_only=False):
+        super().__init__(client, binding, REGISTRY[self.tool_name], synthetic_only=synthetic_only)
+
+
 class PayrollApi(FinanceApi):
-    path = PAYROLL_PATH
-    envelope_type = PayrollEnvelope
+    tool_name = PAYROLL_TOOL
 
 
 class BreakdownApi(FinanceApi):
-    path = BREAKDOWN_PATH
-    envelope_type = FinanceBreakdownEnvelope
-    max_bytes = BREAKDOWN_MAX
+    tool_name = BREAKDOWN_TOOL
 
 
 class AmountsDueApi(FinanceApi):
-    path = AMOUNTS_DUE_PATH
-    envelope_type = AmountsDueEnvelope
-    max_bytes = AMOUNTS_DUE_MAX
+    tool_name = AMOUNTS_DUE_TOOL
 
 
 class ServicesRenderedApi(FinanceApi):
-    path = SERVICES_RENDERED_PATH
-    envelope_type = ServicesRenderedEnvelope
-    max_bytes = SERVICES_RENDERED_MAX
+    tool_name = SERVICES_RENDERED_TOOL
 
 
 class Adapter:
-    def __init__(self, api=None, payroll_api=None, breakdown_api=None, amounts_due_api=None,
-                 services_rendered_api=None):
-        self.api = api
-        self.payroll_api = payroll_api
-        self.breakdown_api = breakdown_api
-        self.amounts_due_api = amounts_due_api
-        self.services_rendered_api = services_rendered_api
+    def __init__(self, *legacy_apis, apis=None, **legacy_named):
+        # Existing local demo construction is preserved; real clients use an explicit registry map.
+        values = [item for item in (*legacy_apis, *legacy_named.values()) if item is not None]
+        self.apis = dict(apis or {})
+        for item in values:
+            if item.spec.name in self.apis:
+                raise ValueError("Duplicate adapter")
+            self.apis[item.spec.name] = item
+        if any(name not in REGISTRY or api.spec != REGISTRY[name] for name, api in self.apis.items()):
+            raise ValueError("Invalid adapter")
 
     async def list_names(self):
-        names = []
-        if self.api is not None:
-            names.append(TOOL_NAME)
-        if self.breakdown_api is not None:
-            names.append(BREAKDOWN_TOOL)
-        if self.amounts_due_api is not None:
-            names.append(AMOUNTS_DUE_TOOL)
-        if self.services_rendered_api is not None:
-            names.append(SERVICES_RENDERED_TOOL)
-        if self.payroll_api is not None:
-            names.append(PAYROLL_TOOL)
-        return tuple(names) if names else ALL_TOOLS
+        return tuple(name for name in REGISTRY if name in self.apis) if self.apis else ALL_TOOLS
 
     async def call(self, name, arguments):
-        if name not in ALL_TOOLS:
+        spec = REGISTRY.get(name)
+        if spec is None:
             raise ReportError("UNKNOWN_TOOL")
-        period = parse_period(arguments)
-        apis = {
-            TOOL_NAME: self.api,
-            BREAKDOWN_TOOL: self.breakdown_api,
-            AMOUNTS_DUE_TOOL: self.amounts_due_api,
-            SERVICES_RENDERED_TOOL: self.services_rendered_api,
-            PAYROLL_TOOL: self.payroll_api,
-        }
-        api = apis[name]
+        parsed = spec.parse(arguments)
+        api = self.apis.get(name)
         if api is None:
             raise ReportError("REPORTING_UNCONFIGURED")
-        return await api.read(period)
+        return await api.read(parsed)

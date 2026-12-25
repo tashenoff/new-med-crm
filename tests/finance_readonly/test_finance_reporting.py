@@ -345,7 +345,7 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
     async def test_real_stdio_mcp_to_owned_synthetic_tcp_http_server(self):
         async with self.session(True) as session:
             tools = (await session.list_tools()).tools
-            self.assertEqual([tool.name for tool in tools], list(ALL_TOOLS))
+            self.assertEqual([tool.name for tool in tools], [name for name in ALL_TOOLS if name != "get_warehouse_summary"])
             self.assertFalse(tools[0].inputSchema["additionalProperties"])
             self.assertTrue(tools[0].model_dump()["annotations"]["readOnlyHint"])
             result = await session.call_tool(TOOL_NAME, PERIOD)
@@ -397,7 +397,13 @@ class IsolationTests(unittest.TestCase):
                     else:
                         self.assertNotIn(node.module.split('.')[0], forbidden_modules)
                     if node.module == "services" or node.module.startswith("services."):
-                        self.assertEqual(node.module, "services.salary_service")
+                        if path.name == "warehouse_summary_api.py":
+                            allowed = {"services.module_control": {"module_mode"},
+                                       "services.warehouse_ledger": {"project", "stock_rows", "today"}}
+                            self.assertIn(node.module, allowed)
+                            self.assertLessEqual({alias.name for alias in node.names}, allowed[node.module])
+                        else:
+                            self.assertEqual(node.module, "services.salary_service")
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                     self.assertNotIn(node.func.attr, forbidden_calls)
                     self.assertNotIn(node.func.attr, {"getenv", "load_dotenv"})

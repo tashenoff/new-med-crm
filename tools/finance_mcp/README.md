@@ -1,3 +1,74 @@
+# Marketplace-managed MCP connections (2026-12-25)
+
+Existing Paperclip and Grok grants remain separate, unchanged. A clinic's active
+super-admin can open Marketplace > MCP and create a named connection, select any
+of 23 business access groups, and explicitly confirm. The access token is
+displayed once, stored only as a SHA-256 digest, valid for 30 days, editable by
+the owner and immediately revocable. No token or credential is created during
+deployment. A warehouse grant is not usable or listed until Warehouse is active.
+
+Use Streamable HTTP at `https://medcrm.duckdns.org/api/reporting/mcp` in a client
+which supports Authorization: Bearer <token>. Existing scoped OAuth is not
+automatically extended; a client requiring OAuth rather than static bearer
+configuration needs a separate reviewed consent flow.
+
+All listed business groups expose read tools: HMS patients/clinical documents,
+calendar, doctors, directories, statistics, loyalty, quality, staff, safe settings,
+finance, payroll, admin bonuses, CRM leads/contacts/deals/tasks/funnel/sources,
+telephony, warehouse, broadcast templates, WhatsApp chats/history. A tool's
+`resource: "catalog"` response describes the reviewed resource names and exact
+path/query parameters. Endpoints are allowlisted in `reporting/portal_catalog.py`
+and run through normal MedCRM API permissions using an ephemeral request-local
+reduced identity. The owner must retain current explicit privileges. The finance
+summary is clinic-wide where the regular API permits it; individual payment
+operations preserve the service report's role-defined ownership scope.
+No generic URLs, SQL, Mongo, credential reads, bulk exports, payment/medical
+changes or database reset are supported.
+
+WhatsApp reply is a separate explicit action. It requires the chat permission,
+active owner CRM read + edit, and an existing inbound message ID. The recipient
+and channel are resolved server-side, never supplied by the model. It calls the
+existing Wazzup sender so outgoing text appears in the CRM. A unique audit
+reservation prevents duplicate replies per inbound ID, including after an
+ambiguous provider timeout; it is not an auto-reply trigger or a broadcast tool.
+No live messages or real patient data were used in tests.
+
+Both the normal backend and HTTP sidecar must deploy together. The existing
+sidecar deployment binding is still required. The test suite includes full
+Streamable HTTP, scoped normal REST reads, revoke/update, module pause,
+and the real CRM Wazzup persistence pipeline with a fake external provider.
+
+---
+
+# Modular reporting MCP extension (2026-12-25)
+
+The existing finance/payroll tools keep their names, paths, response contracts
+and exact scopes. The shared trusted registry lives in `backend/reporting/registry.py`;
+module manifests are in `backend/reporting/modules/`. It drives MCP discovery,
+argument validation, adapters, protected API routing, and grant scope validation.
+An HMS or CRM tool can be added as a reviewed manifest and a bounded read-only
+endpoint without changing the transport or central dispatcher.
+
+Warehouse example: `get_warehouse_summary`, no arguments, GET
+`/api/reporting/warehouse/summary`, separate `warehouse.summary.read` grant,
+current effective `warehouse_view`, manager role and active warehouse required.
+Paused, legacy or preparation state makes it undiscoverable and direct calls
+fail closed. It returns only bounded aggregate counts (no patient details,
+individual movements, employee identities or purchase prices). The marketplace
+never creates or enlarges a grant. Existing Paperclip and Grok identity
+bindings, Grok two-scope OAuth consent and grant-file format are unchanged.
+No new grants or credentials are provisioned by this refactor. The finance
+P0 provisioning helper still adds only its original finance scopes.
+
+Add a tool: define its closed response model and argument parser, write a
+module manifest with its route, unique exact scope and permission; implement a
+protected router and reader; include the module manifest in the trusted registry.
+Optional modules use a server-side gate at both discovery and direct calls.
+Never accept URLs, Mongo queries or authorization identity from tool arguments.
+Run the existing and modular acceptance tests before deploying both backend and sidecar.
+
+---
+
 # MedCRM read-only reporting MCP
 
 The scoped Grok OAuth implementation and synthetic verification are documented in

@@ -24,7 +24,7 @@ class ReportError(Exception):
                 "INVALID_ARGUMENTS": 422, "INCOMPLETE_ACCOUNTING": 409,
                 "SOURCE_DATA_INVALID": 409, "SOURCE_UNAVAILABLE": 503,
                 "REPORTING_UNCONFIGURED": 503, "SOURCE_CONTRACT_INVALID": 502,
-                "UNKNOWN_TOOL": 422}
+                "UNKNOWN_TOOL": 422, "REPLY_ALREADY_ATTEMPTED": 409, "NARROW_FILTERS_REQUIRED": 413, "REPLY_DELIVERY_UNKNOWN": 502}
 
     def __init__(self, code):
         self.code = code if code in self.STATUSES else "SOURCE_UNAVAILABLE"

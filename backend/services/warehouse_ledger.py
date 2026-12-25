@@ -98,7 +98,7 @@ def consumption_overlap(events,context):
                 return True
     return False
 
-def stock_rows(events, materials, allowed_locations=None):
+def stock_rows(events, materials, allowed_locations=None, *, include_cost=True):
     lots, balances, locations, _, _ = project(events)
     rows = []
     for loc in locations.values():
@@ -113,15 +113,22 @@ def stock_rows(events, materials, allowed_locations=None):
             available = sum((q for lot, q in parts if not lot.get("expiry") or lot["expiry"] >= today()), ZERO)
             if not m.get("is_active", True) and not total:
                 continue
-            rows.append(dict(material_id=m["id"], name=m["name"], category=m.get("material_type"),
-                             unit=m.get("unit"), location_id=loc["id"], location_name=loc["name"],
-                             quantity=s(total), available=s(available), minimum=s(minimum), shortage=s(max(ZERO,minimum-available)),
-                             status="none" if available == 0 else "low" if available < minimum else "ok",
-                             value=s(sum((q * Decimal(lot["unit_cost"]) for lot,q in parts),ZERO)),
-                             lots=[dict(lot, quantity=s(q), value=s(q*Decimal(lot["unit_cost"])),
-                                        expired=bool(lot.get("expiry") and lot["expiry"] < today()),
-                                        expiring=bool(lot.get("expiry") and today() <= lot["expiry"] <= (date.fromisoformat(today())+timedelta(days=30)).isoformat()))
-                                   for lot,q in parts]))
+            row = dict(material_id=m["id"], name=m["name"], category=m.get("material_type"),
+                       unit=m.get("unit"), location_id=loc["id"], location_name=loc["name"],
+                       quantity=s(total), available=s(available), minimum=s(minimum), shortage=s(max(ZERO,minimum-available)),
+                       status="none" if available == 0 else "low" if available < minimum else "ok",
+                       lots=[dict(lot, quantity=s(q),
+                                  expired=bool(lot.get("expiry") and lot["expiry"] < today()),
+                                  expiring=bool(lot.get("expiry") and today() <= lot["expiry"] <= (date.fromisoformat(today())+timedelta(days=30)).isoformat()))
+                             for lot,q in parts])
+            if include_cost:
+                row["value"] = s(sum((q * Decimal(lot["unit_cost"]) for lot,q in parts),ZERO))
+                for entry, (lot, q) in zip(row["lots"], parts):
+                    entry["value"] = s(q * Decimal(lot["unit_cost"]))
+            else:
+                for entry in row["lots"]:
+                    entry.pop("unit_cost", None)
+            rows.append(row)
     return rows
 
 def build_event(events, materials, command, actor, scope=None):

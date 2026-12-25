@@ -32,6 +32,8 @@ from reporting.contract import PATH, ReportError
 from reporting.live_access import AGENT_ID, API_ORIGIN, PAPERCLIP_RUNTIME
 from reporting.payroll import PATH as PAYROLL_PATH
 from reporting.payroll_api import router as closed_payroll
+from reporting.warehouse_summary import PATH as WAREHOUSE_PATH
+from reporting.warehouse_summary_api import router as closed_warehouse
 from test_live_adapters import BINDING, PERIOD, TOKEN, Store, database
 from tools.finance_mcp.synthetic import load_synthetic_salary
 
@@ -81,12 +83,12 @@ def report_routes(app):
 
 
 async def assert_closed(routers):
-    assert routers == (closed_finance, closed_breakdown, closed_amounts_due, closed_services_rendered, closed_payroll)
+    assert routers == (closed_finance, closed_breakdown, closed_amounts_due, closed_services_rendered, closed_payroll, closed_warehouse)
     app = mount(routers)
     assert report_routes(app) == [(PATH, {"GET"}), (BREAKDOWN_PATH, {"GET"}), (AMOUNTS_DUE_PATH, {"GET"}),
-                                 (SERVICES_RENDERED_PATH, {"GET"}), (PAYROLL_PATH, {"GET"})]
+                                 (SERVICES_RENDERED_PATH, {"GET"}), (PAYROLL_PATH, {"GET"}), (WAREHOUSE_PATH, {"GET"})]
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=API_ORIGIN) as client:
-        for path in (PATH, BREAKDOWN_PATH, AMOUNTS_DUE_PATH, SERVICES_RENDERED_PATH, PAYROLL_PATH):
+        for path in (PATH, BREAKDOWN_PATH, AMOUNTS_DUE_PATH, SERVICES_RENDERED_PATH, PAYROLL_PATH, WAREHOUSE_PATH):
             assert (await client.get(path, params=PERIOD)).status_code == 401
             response = await client.get(path, params=PERIOD, headers={"Authorization": "Bearer " + TOKEN})
             assert response.status_code == 503
@@ -161,10 +163,10 @@ def test_valid_activation_uses_existing_db_and_only_two_environment_keys(config)
     assert reads == ["REPORTING_BINDING_FILE", "REPORTING_GRANT_FILE"]
     assert db.users.reads + db.staff.reads + db.doctors.reads + db.treatment_plans.reads == []
     assert store.reads == 0  # Grants are re-read at request time, not at startup.
-    assert len(routers) == 7
+    assert len(routers) == 8
     app = mount(routers)
     assert report_routes(app) == [(PATH, {"GET"}), (BREAKDOWN_PATH, {"GET"}), (AMOUNTS_DUE_PATH, {"GET"}),
-                                 (SERVICES_RENDERED_PATH, {"GET"}), (PAYROLL_PATH, {"GET"}), (ACCESS_PATH, {"GET"})]
+                                 (SERVICES_RENDERED_PATH, {"GET"}), (PAYROLL_PATH, {"GET"}), (WAREHOUSE_PATH, {"GET"}), (ACCESS_PATH, {"GET"})]
 
     async def check():
         load_synthetic_salary()
@@ -202,7 +204,7 @@ def test_actual_global_server_registrations_mount_one_set_in_place(config, confi
                 sentinel.add_api_route("/__" + name, lambda: None, methods=["GET"])
                 context[name] = sentinel
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "server-router-registrations", "exec"), context)
-    expected = [(PATH, {"GET"}), (BREAKDOWN_PATH, {"GET"}), (AMOUNTS_DUE_PATH, {"GET"}), (PAYROLL_PATH, {"GET"})]
+    expected = [(PATH, {"GET"}), (BREAKDOWN_PATH, {"GET"}), (AMOUNTS_DUE_PATH, {"GET"}), (SERVICES_RENDERED_PATH, {"GET"}), (PAYROLL_PATH, {"GET"}), (WAREHOUSE_PATH, {"GET"})]
     if configured:
         expected.append((ACCESS_PATH, {"GET"}))
     assert report_routes(app) == expected

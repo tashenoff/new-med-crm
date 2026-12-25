@@ -249,7 +249,7 @@ class HttpMcpTests(unittest.IsolatedAsyncioTestCase):
             headers={"Authorization": "Bearer " + TOKEN}) as client:
             response = await client.get(ACCESS_PATH)
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json()["allowed_tools"], [TOOL_NAME, PAYROLL_TOOL])
+            self.assertEqual(response.json()["allowed_tools"], [TOOL_NAME, BREAKDOWN_TOOL, AMOUNTS_DUE_TOOL, SERVICES_RENDERED_TOOL, PAYROLL_TOOL])
             self.assertNotIn("PRIVATE", response.text)
             self.assertEqual((await client.get(ACCESS_PATH, params={"clinic_id": "foreign"})).status_code, 422)
         self.assertEqual(self.db.treatment_plans.reads + self.db.doctors.reads + self.db.appointments.reads, [])
@@ -271,7 +271,7 @@ class HttpMcpTests(unittest.IsolatedAsyncioTestCase):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
                     self.assertIsNone(session_id())
-                    self.assertEqual([tool.name for tool in (await session.list_tools()).tools], [TOOL_NAME, PAYROLL_TOOL])
+                    self.assertEqual([tool.name for tool in (await session.list_tools()).tools], [TOOL_NAME, BREAKDOWN_TOOL, AMOUNTS_DUE_TOOL, SERVICES_RENDERED_TOOL, PAYROLL_TOOL])
                     result = await session.call_tool(PAYROLL_TOOL, PERIOD)
                     self.assertFalse(result.isError)
                     self.assertEqual(json.loads(result.content[0].text)["accrued_kzt"], "125.00")

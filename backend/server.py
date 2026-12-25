@@ -159,6 +159,8 @@ app.include_router(chat_router, prefix="/api")
 app.include_router(inventory_router, prefix="/api")
 app.include_router(warehouse_router, prefix="/api")
 app.include_router(modules_router, prefix="/api")
+from mcp_portal.api import router as mcp_portal_router
+app.include_router(mcp_portal_router)
 app.include_router(loyalty_router, prefix="/api")
 app.include_router(consultations_router)
 app.include_router(wazzup_router)

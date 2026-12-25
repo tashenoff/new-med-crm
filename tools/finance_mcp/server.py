@@ -17,6 +17,8 @@ from mcp.server.stdio import stdio_server
 
 from reporting.access import authorize
 from reporting.contract import ReportError
+from reporting.registry import REGISTRY
+from reporting.portal_catalog import PORTAL_TOOLS
 from tools.finance_mcp.core import (Adapter, AmountsDueApi, BreakdownApi, FinanceApi, PayrollApi,
     ServicesRenderedApi, INPUT_SCHEMA, ALL_TOOLS, TOOL_NAME, BREAKDOWN_TOOL, AMOUNTS_DUE_TOOL,
     SERVICES_RENDERED_TOOL, PAYROLL_TOOL)
@@ -30,37 +32,15 @@ def build_server(adapter, demo=False, *, connected=False):
     async def list_tools():
         prefix = "SYNTHETIC DEMO ONLY. " if demo else ("SERVER AUTHORIZED READ-ONLY. " if connected else "UNCONNECTED. Real access is disabled. ")
         tools = [
-            types.Tool(name=TOOL_NAME,
-                description=prefix
-                    + "Gross recorded direct service receipts and plan advances in KZT by occurred_at, inclusive local dates in Asia/Bishkek. "
-                    + "Not total clinic cashflow, profit, refunds or payroll. Missing source coverage returns an error without amounts.",
-                inputSchema=INPUT_SCHEMA,
-                annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}),
-            types.Tool(name=BREAKDOWN_TOOL,
-                description=prefix
-                    + "Same gross recorded receipts metric as get_finance_summary, broken down by Asia/Bishkek day and event kind. "
-                    + "Missing source coverage returns an error without amounts.",
-                inputSchema=INPUT_SCHEMA,
-                annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}),
-            types.Tool(name=AMOUNTS_DUE_TOOL,
-                description=prefix
-                    + "Clinic-level treatment-plan amounts due in KZT. Opaque plan ids only; no patient PII. "
-                    + "Legacy or incomplete plan balances return an error without amounts.",
-                inputSchema=INPUT_SCHEMA,
-                annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}),
-            types.Tool(name=SERVICES_RENDERED_TOOL,
-                description=prefix
-                    + "Clinic services rendered aggregated by service_name for inclusive Asia/Bishkek dates by plan created_at. "
-                    + "Uses payment_status and proportional paid_amount; no patient PII; does not require ledger completeness.",
-                inputSchema=INPUT_SCHEMA,
-                annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}),
-            types.Tool(name=PAYROLL_TOOL,
-                description=prefix
-                    + "Accrued doctor compensation using existing SalaryService with inclusive Asia/Bishkek dates. "
-                    + "Separate payroll scope required. Doctor IDs and accrued KZT only; paid/outstanding are unavailable, never inferred.",
-                inputSchema=INPUT_SCHEMA,
-                annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}),
+            types.Tool(name=spec.name, description=prefix + spec.description,
+                inputSchema=spec.input_schema,
+                annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False})
+            for spec in REGISTRY.values()
         ]
+        tools.extend(types.Tool(name=name, description=spec.description, inputSchema=spec.schema,
+            annotations={"readOnlyHint": not spec.action, "destructiveHint": False,
+                         "idempotentHint": True, "openWorldHint": spec.action})
+            for name, spec in PORTAL_TOOLS.items())
         allowed = await adapter.list_names()
         return [tool for tool in tools if tool.name in allowed]
 
