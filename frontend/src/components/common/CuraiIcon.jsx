@@ -31,6 +31,8 @@ const icons = {
   materials: Package, deleted: Archive, attention: ShieldCheck, inventory: ClipboardList,
   'warehouse-materials': Package, 'warehouse-deleted': Archive,
   'warehouse-attention': ShieldCheck, 'warehouse-inventory': ClipboardList,
+  'warehouse-stock': Package, 'warehouse-receipt': ArrowDownLeft, 'warehouse-writeoff': ArrowUpRight,
+  'warehouse-transfer': ArrowRight, 'warehouse-history': Clock3, 'warehouse-reports': ChartColumn, 'warehouse-settings': Settings,
   edit: Pencil, key: KeyRound, permissions: ShieldCheck, check: Check, person: UserRound, close: X, paperclip: Paperclip, file: FileText, 'save-file': FileInput,
   play: Play, pause: Pause, lock: LockKeyhole, delete: Trash2, clock: Clock3, 'arrow-right': ArrowRight, 'arrow-left': ArrowLeft, 'crm-card': PanelsTopLeft,
 };

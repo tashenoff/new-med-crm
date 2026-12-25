@@ -130,7 +130,7 @@ function ClinicApp() {
   
   const activeTab = getActiveTabFromPath(location.pathname);
   const [errorMessage, setErrorMessage] = useState(null);
-  const [warehouseView, setWarehouseView] = useState('warehouse-materials');
+  const [warehouseView, setWarehouseView] = useState('warehouse-stock');
   
   // Sync activeTab with URL changes
   useEffect(() => {
@@ -191,7 +191,7 @@ function ClinicApp() {
   const handleSectionChange = (section) => {
     setActiveSection(section);
     if (section === 'warehouse') {
-      setWarehouseView('warehouse-materials');
+      setWarehouseView('warehouse-stock');
     }
     
     // При переключении в CRM, устанавливаем первый CRM таб
@@ -365,7 +365,7 @@ function ClinicApp() {
           <Route path="/staff-management" element={<StaffManagementPage user={user} />} />
           <Route path="/settings" element={<Navigate to={homeForUser(user)} replace />} />
           <Route path="/quality-assessment" element={<QualityAssessmentPage user={user} />} />
-          <Route path="/warehouse" element={<WarehousePage user={user} warehouseView={warehouseView} onOpenAiChat={openAiChatWithMaterialForm} onCloseAiChat={closeAiChatSidebar} aiChatSidebarOpen={aiChatSidebarOpen} materialRefreshTrigger={materialRefreshTrigger} />} />
+          <Route path="/warehouse" element={<WarehousePage user={user} warehouseView={warehouseView} onWarehouseSectionChange={handleWarehouseSectionChange} onOpenAiChat={openAiChatWithMaterialForm} onCloseAiChat={closeAiChatSidebar} aiChatSidebarOpen={aiChatSidebarOpen} materialRefreshTrigger={materialRefreshTrigger} />} />
           
           {/* Fallback routes for other tabs */}
           <Route path="/crm-managers" element={<Navigate to="/crm-dashboard" replace />} />
@@ -402,7 +402,7 @@ function ClinicApp() {
               {activeTab === 'services-report' && <ServicesReport user={user} />}
               {activeTab === 'room-management' && <Rooms user={user} />}
               {activeTab === 'quality-assessment' && <QualityAssessmentPage user={user} />}
-              {activeTab === 'warehouse' && <WarehousePage user={user} warehouseView={warehouseView} onOpenAiChat={openAiChatWithMaterialForm} onCloseAiChat={closeAiChatSidebar} aiChatSidebarOpen={aiChatSidebarOpen} />}
+              {activeTab === 'warehouse' && <WarehousePage user={user} warehouseView={warehouseView} onWarehouseSectionChange={handleWarehouseSectionChange} onOpenAiChat={openAiChatWithMaterialForm} onCloseAiChat={closeAiChatSidebar} aiChatSidebarOpen={aiChatSidebarOpen} />}
             </div>
           } />
             </Routes>}

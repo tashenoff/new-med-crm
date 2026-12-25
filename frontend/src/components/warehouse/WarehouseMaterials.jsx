@@ -12,13 +12,13 @@ import {
   tableClasses
 } from '../modals/modalUtils';
 import { materialsApi } from '../../api/materials';
+import { apiClient } from '../../api/config';
 import { themeClasses } from '../../hooks/useTheme';
 import PanelHeader from '../common/PanelHeader';
 import PagePanel from '../common/PagePanel';
 
 const defaultWarehouses = [
-  { warehouse_name: 'Склад по умолчанию', min_stock: 0 },
-  { warehouse_name: 'Основной склад', min_stock: 0 }
+  { warehouse_name: 'main', name: 'Основной склад', min_stock: 0 }
 ];
 
 const getNumber = (value) => {
@@ -45,6 +45,10 @@ const viewKeyToStatus = (key) => {
 
 const WarehouseMaterials = ({ user, viewKey = 'warehouse-materials', onOpenAiChat, onCloseAiChat, aiChatSidebarOpen, materialRefreshTrigger }) => {
   const [materials, setMaterials] = useState([]);
+  const [locations, setLocations] = useState([]);
+  const [units, setUnits] = useState([]);
+  const configuredWarehouses = locations.map(l => ({warehouse_name:l.id, name:l.name, min_stock:0}));
+  useEffect(() => { apiClient.get('/warehouse/state').then(r=>{setLocations(r.data.locations);setUnits(r.data.units);}).catch(()=>{}); }, []);
   const [loading, setLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [error, setError] = useState('');
@@ -88,7 +92,7 @@ const WarehouseMaterials = ({ user, viewKey = 'warehouse-materials', onOpenAiCha
   const resetForm = () => {
     setFormValues({
       ...initialForm,
-      warehouses: defaultWarehouses.map((item) => ({ ...item }))
+      warehouses: configuredWarehouses.map((item) => ({ ...item }))
     });
     setEditing(null);
   };
@@ -131,21 +135,12 @@ const WarehouseMaterials = ({ user, viewKey = 'warehouse-materials', onOpenAiCha
     e.preventDefault();
     setLoading(true);
 
-    // Рассчитываем общий остаток как сумму остатков со всех складов
-    const totalBalance = formValues.warehouses.reduce((sum, wh) => 
-      sum + getNumber(wh.min_stock), 0);
-
     const payload = {
       name: formValues.name,
       unit: formValues.unit,
       barcode: formValues.barcode,
       material_type: formValues.material_type,
       is_product: formValues.is_product,
-      start_period: totalBalance,
-      incoming: 0,
-      outgoing: 0,
-      inventory: totalBalance,
-      balance: totalBalance,
       warehouses: formValues.warehouses.map((warehouse) => ({
         warehouse_name: warehouse.warehouse_name,
         min_stock: getNumber(warehouse.min_stock)
@@ -179,8 +174,8 @@ const WarehouseMaterials = ({ user, viewKey = 'warehouse-materials', onOpenAiCha
       barcode: material.barcode || '',
       material_type: material.material_type || 'Материал',
       is_product: material.is_product || false,
-      warehouses: defaultWarehouses.map((item) => {
-        const match = material.warehouses?.find((wh) => wh.warehouse_name === item.warehouse_name);
+      warehouses: configuredWarehouses.map((item) => {
+        const match = material.warehouses?.find((wh) => wh.warehouse_name === item.warehouse_name || wh.warehouse_name === item.name);
         return {
           ...item,
           min_stock: match?.min_stock?.toString() || '0'
@@ -236,9 +231,8 @@ const WarehouseMaterials = ({ user, viewKey = 'warehouse-materials', onOpenAiCha
   }, [materials]);
 
   const handleCreateMaterial = () => {
-    if (onOpenAiChat) {
-      onOpenAiChat();
-    }
+    resetForm();
+    setShowModal(true);
   };
 
   return (
@@ -303,12 +297,12 @@ const WarehouseMaterials = ({ user, viewKey = 'warehouse-materials', onOpenAiCha
                 <p className="text-2xl font-semibold text-curai-ink ">{materials.length}</p>
               </div>
               <div className="bg-curai-subtle p-4 rounded-md text-center">
-                <p className="text-sm text-curai-muted">Общий приход</p>
-                <p className="text-2xl font-semibold text-curai-ink ">{stats.totalIncoming}</p>
+                <p className="text-sm text-curai-muted">Материалов с поступлением</p>
+                <p className="text-2xl font-semibold text-curai-ink ">{materials.filter(m=>m.incoming>0).length}</p>
               </div>
               <div className="bg-curai-subtle p-4 rounded-md text-center">
-                <p className="text-sm text-curai-muted">Текущий остаток</p>
-                <p className="text-2xl font-semibold text-curai-ink ">{stats.totalBalance}</p>
+                <p className="text-sm text-curai-muted">Материалов в наличии</p>
+                <p className="text-2xl font-semibold text-curai-ink ">{materials.filter(m=>m.balance>0).length}</p>
               </div>
             </div>
 
@@ -423,13 +417,10 @@ const WarehouseMaterials = ({ user, viewKey = 'warehouse-materials', onOpenAiCha
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className={labelClasses}>Единица измерения</label>
-              <input
-                type="text"
-                value={formValues.unit}
-                onChange={(e) => setFormValues({ ...formValues, unit: e.target.value })}
-                className={inputClasses}
-                placeholder="шт, кг, л и т.д."
-              />
+              <select required disabled={Boolean(editing?.unit)} value={formValues.unit} onChange={(e) => setFormValues({ ...formValues, unit: e.target.value })} className={inputClasses}>
+                <option value="">Выберите единицу</option>
+                {[...new Set([...units,formValues.unit].filter(Boolean))].map(u=><option key={u}>{u}</option>)}
+              </select>
             </div>
             <div>
               <label className={labelClasses}>Категория</label>
@@ -476,7 +467,7 @@ const WarehouseMaterials = ({ user, viewKey = 'warehouse-materials', onOpenAiCha
               {formValues.warehouses.map((warehouse, index) => (
                 <div key={warehouse.warehouse_name} className="grid grid-cols-2 gap-3 items-center">
                   <label className="text-sm text-curai-muted ">
-                    {warehouse.warehouse_name}
+                    {warehouse.name || warehouse.warehouse_name}
                   </label>
                   <div className="relative flex items-center">
                     <label className="text-sm text-curai-muted mr-2">Мин остаток</label>

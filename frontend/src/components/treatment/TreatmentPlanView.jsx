@@ -3,7 +3,7 @@ import { paymentDiscount, paymentSummary } from '../../utils/paymentBalances';
 import { useTreatmentExecution } from './shared/useTreatmentExecution';
 
 const TreatmentPlanView = ({ plan, onUpdate }) => {
-  const { loading, markProcedureCompleted, executionCounts, progress } = useTreatmentExecution(plan, onUpdate);
+  const { loading, markProcedureCompleted, executionCounts, progress, canConsume, offerMaterials, consumptionModal } = useTreatmentExecution(plan, onUpdate);
   
   // Раскрытие списка «Что входит» для комплексных услуг, по индексу услуги
   const [openComps, setOpenComps] = useState({});

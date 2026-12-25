@@ -6,7 +6,7 @@ import {
   isCurrentSession, invalidateSessionRequests, storeSessionToken, isPasswordExpiredError,
 } from '../api/session';
 
-const AuthContext = createContext();
+import AuthContext from "./AuthContextValue";
 export const useAuth = () => {
   const context = useContext(AuthContext);
   if (!context) throw new Error('useAuth must be used within an AuthProvider');

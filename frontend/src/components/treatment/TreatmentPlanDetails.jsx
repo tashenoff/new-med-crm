@@ -59,6 +59,8 @@ export default function TreatmentPlanDetails({ allowPayment = true, allowComplet
       <button type="button" className="curai-button curai-button-ghost curai-treatment-details-link" onClick={() => facts.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })}>Описание и консультация</button>
     </>} />
     {contextActions && <div className="curai-plan-context-actions">{contextActions}</div>}
+    {execution.canConsume && allowCompletion && <button type="button" className="curai-button curai-button-secondary" onClick={()=>execution.offerMaterials()}>Расход материалов</button>}
+    {execution.consumptionModal}
     <div className="curai-plan-content-scroll curai-treatment-content" aria-label="Услуги и данные выбранного плана" tabIndex={0}>
       <div className="curai-treatment-progress"><p>{(plan.services || []).length} услуг · Выполнено {execution.progress.completed} из {execution.progress.total} · {execution.progress.percentage}%</p><div><span style={{ width: `${execution.progress.percentage}%` }}/></div></div>
       <div className="curai-treatment-services">{services.map((service, index) => <TreatmentService key={service.service_row_id || `${service.service_id}:${index}`} {...{allowPayment, allowCompletion, service, execution, autoCompletion, loading, sessionRemaining, onPayService, onPayComplex, onPayComponent, onPaySession}} view={servicePaymentView(service)} />)}{!services.length && <p className="curai-treatment-note">Нет услуг по выбранным фильтрам</p>}</div>

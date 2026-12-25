@@ -1,9 +1,8 @@
-﻿import React from 'react';
+import React from 'react';
 import WarehouseMaterials from '../components/warehouse/WarehouseMaterials';
-import WarehouseInventory from '../components/warehouse/WarehouseInventory';
-import WarehouseAttention from '../components/warehouse/WarehouseAttention';
+import WarehouseLedger from '../components/warehouse/WarehouseLedger';
 
-const WarehousePage = ({ user, warehouseView = 'warehouse-materials', onOpenAiChat, onCloseAiChat, aiChatSidebarOpen, materialRefreshTrigger }) => {
+const WarehousePage = ({ user, warehouseView = 'warehouse-stock', onWarehouseSectionChange, onOpenAiChat, onCloseAiChat, aiChatSidebarOpen, materialRefreshTrigger }) => {
   const renderSection = () => {
     if (warehouseView === 'warehouse-materials' || warehouseView === 'warehouse-deleted') {
       return <WarehouseMaterials
@@ -16,15 +15,7 @@ const WarehousePage = ({ user, warehouseView = 'warehouse-materials', onOpenAiCh
       />;
     }
 
-    if (warehouseView === 'warehouse-inventory') {
-      return <WarehouseInventory user={user} />;
-    }
-
-    if (warehouseView === 'warehouse-attention') {
-      return <WarehouseAttention />;
-    }
-
-    return <WarehouseMaterials user={user} viewKey="warehouse-materials" />;
+    return <WarehouseLedger user={user} onNavigate={onWarehouseSectionChange} view={warehouseView.replace('warehouse-', '')} />;
   };
 
   return (

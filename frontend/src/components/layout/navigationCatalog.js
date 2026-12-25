@@ -1,8 +1,15 @@
 import { hasPermission as allowed, canOpenPath, canOpenSpace } from '../../utils/permissions.js';
 export const warehouseMenuItems = [
+    { key: 'warehouse-stock', label: 'Остатки' },
+    { key: 'warehouse-receipt', label: 'Поступление' },
+    { key: 'warehouse-writeoff', label: 'Списание' },
+    { key: 'warehouse-transfer', label: 'Перемещение' },
+    { key: 'warehouse-inventory', label: 'Инвентаризация' },
     { key: 'warehouse-materials', label: 'Материалы' },
     { key: 'warehouse-attention', label: 'Требует внимания' },
-    { key: 'warehouse-inventory', label: 'Инвентаризация' },
+    { key: 'warehouse-settings', label: 'Склады и поставщики' },
+    { key: 'warehouse-history', label: 'История операций' },
+    { key: 'warehouse-reports', label: 'Отчёты' },
     { key: 'warehouse-deleted', label: 'Удаленные материалы' }
   ];
 
