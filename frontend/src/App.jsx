@@ -1,7 +1,7 @@
 import './theme/curai-workspace-background.css';
 import SessionGate from './components/auth/SessionGate';
 import { canOpenPath, hasPermission, homeForUser } from './utils/permissions';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import { useDoctors } from './hooks/useDoctors';
@@ -58,6 +58,8 @@ import NotificationCenter from './components/notifications/NotificationCenter';
 import LiveNotifications from './components/notifications/LiveNotifications';
 import { useApi } from './hooks/useApi';
 import { materialsApi } from './api/materials';
+import {apiClient} from './api/config';
+import WarehouseModuleContext from './context/WarehouseModuleContext';
 import { GlobalRefreshProvider, useGlobalRefresh } from './hooks/useGlobalRefresh';
 import { ThemeProvider } from './hooks/useTheme';
 import { GuideProvider } from './context/GuideContext';
@@ -65,6 +67,7 @@ import { AppLoading } from './components/common/LoadingIndicator';
 import { GuideTourModal, GuideTour } from './components/guide';
 import './App.css';
 
+const Marketplace = React.lazy(() => import('./components/marketplace/Marketplace'));
 const HelpCenter = React.lazy(() => import('./features/help/HelpCenter'));
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL;
@@ -97,6 +100,7 @@ function ClinicApp() {
   
   // Determine activeTab from current route
   const getActiveTabFromPath = (pathname) => {
+    if (pathname === '/marketplace') return 'marketplace';
     if (pathname.startsWith('/warehouse')) return 'warehouse';
     if (pathname.startsWith('/calendar')) return 'calendar';
     if (pathname.startsWith('/patients')) return 'patients';
@@ -130,10 +134,27 @@ function ClinicApp() {
   
   const activeTab = getActiveTabFromPath(location.pathname);
   const [errorMessage, setErrorMessage] = useState(null);
-  const [warehouseView, setWarehouseView] = useState('warehouse-stock');
+  const [warehouseView, setWarehouseView] = useState('warehouse-materials');
+  const [warehouseMode,setWarehouseMode]=useState(null);
+  const moduleRequest=useRef(0);
+  const applyWarehouseMode=useCallback(mode=>{moduleRequest.current+=1;setWarehouseMode(mode);},[]);
+  const refreshModule=useCallback(async()=>{
+    const request=++moduleRequest.current;
+    try{
+      const {data}=await apiClient.get('/modules/status');
+      if(request!==moduleRequest.current)return;
+      setWarehouseMode(['legacy','preparation','active','paused'].includes(data?.warehouse_mode)?data.warehouse_mode:null);
+    }catch(e){if(request===moduleRequest.current)setWarehouseMode(e.response?.status===404?'legacy':null);}
+  },[]);
+  useEffect(()=>{refreshModule();},[refreshModule,location.pathname,user?.id]);
+  useEffect(()=>{const onFocus=()=>refreshModule(); window.addEventListener('focus',onFocus); const timer=setInterval(onFocus,30000); return()=>{window.removeEventListener('focus',onFocus);clearInterval(timer);};},[refreshModule]);
+  const newWarehouse=warehouseMode==='active'||(warehouseMode==='preparation'&&user?.role==='super_admin');
+  useEffect(()=>{setWarehouseView(newWarehouse?'warehouse-stock':'warehouse-materials');},[newWarehouse,warehouseMode]);
+
   
   // Sync activeTab with URL changes
   useEffect(() => {
+    if(location.pathname==='/marketplace')return;
     const newSection = getSectionFromPath(location.pathname);
     setActiveSection(newSection);
   }, [location.pathname]);
@@ -191,7 +212,7 @@ function ClinicApp() {
   const handleSectionChange = (section) => {
     setActiveSection(section);
     if (section === 'warehouse') {
-      setWarehouseView('warehouse-stock');
+      setWarehouseView(newWarehouse?'warehouse-stock':'warehouse-materials');
     }
     
     // При переключении в CRM, устанавливаем первый CRM таб
@@ -301,6 +322,7 @@ function ClinicApp() {
   };
 
   return (
+    <WarehouseModuleContext.Provider value={{mode:warehouseMode,refresh:refreshModule}}>
     <div
       className="curai-workspace relative min-h-screen"
     >
@@ -316,6 +338,7 @@ function ClinicApp() {
           user={user}
           activeSection={activeSection}
           warehouseView={warehouseView}
+          warehouseMode={warehouseMode}
           onWarehouseSectionChange={handleWarehouseSectionChange}
           onToggleSidebar={toggleSidebar}
         />
@@ -365,6 +388,7 @@ function ClinicApp() {
           <Route path="/staff-management" element={<StaffManagementPage user={user} />} />
           <Route path="/settings" element={<Navigate to={homeForUser(user)} replace />} />
           <Route path="/quality-assessment" element={<QualityAssessmentPage user={user} />} />
+          <Route path="/marketplace" element={<React.Suspense fallback={<AppLoading/>}><Marketplace onModeChange={applyWarehouseMode}/></React.Suspense>} />
           <Route path="/warehouse" element={<WarehousePage user={user} warehouseView={warehouseView} onWarehouseSectionChange={handleWarehouseSectionChange} onOpenAiChat={openAiChatWithMaterialForm} onCloseAiChat={closeAiChatSidebar} aiChatSidebarOpen={aiChatSidebarOpen} materialRefreshTrigger={materialRefreshTrigger} />} />
           
           {/* Fallback routes for other tabs */}
@@ -441,6 +465,7 @@ function ClinicApp() {
         </div>
       </div>
     </div>
+    </WarehouseModuleContext.Provider>
   );
 }
 

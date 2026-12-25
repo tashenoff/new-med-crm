@@ -51,6 +51,7 @@ export const permissionLabel = key => key === 'system_settings' ? 'Настро�
 export function requiredForPath(path) {
   const key = path.replace(/^\//, '').split('/')[0];
   if (key === 'no-access') return [];
+  if (key === 'marketplace') return ['system_settings'];
   if (key === 'crm-tasks') return ['crm_tasks_view'];
   if (key === 'crm-task-titles') return ['directory_view'];
   if (key === 'finance-salaries') return ['payroll_view'];
@@ -81,6 +82,7 @@ export const serviceReportScope = user => {
   return null;
 };
 export const canOpenPath = (user, path) => {
+  if (path.replace(/^\//, '').split('/')[0] === 'marketplace') return user?.role === 'super_admin' && user?.is_active !== false;
   if (path.replace(/^\//, '').split('/')[0] === 'services-report') return serviceReportScope(user) !== null;
   const required = requiredForPath(path);
   return required !== null && required.every(clause => clause.split('|').some(key => hasPermission(user, key)));

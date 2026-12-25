@@ -139,7 +139,7 @@ export default function WarehouseLedger({view,user,onNavigate}) {
   },[history,report,location]);
   if(!data)return <PagePanel><div className="p-5">{error||'Загрузка склада…'} {error&&<Btn onClick={refresh}>Повторить</Btn>}</div></PagePanel>;
   const canEdit=canAction(user,'warehouse_view','warehouse_edit'),isOperation=['receipt','writeoff','transfer','inventory'].includes(view);
-  const canOperate=canEdit&&(data.can_manage||view==='writeoff');
+  const canOperate=data.mode==='active'&&canEdit&&(data.can_manage||view==='writeoff');
   const name=id=>data.locations.find(l=>l.id===id)?.name||id;
   const shownRows=view==='attention'?rows.filter(r=>Number(r.shortage)>0||r.lots.some(l=>l.expired||l.expiring)):rows;
   return <PagePanel>
@@ -148,9 +148,9 @@ export default function WarehouseLedger({view,user,onNavigate}) {
       {error&&<div role="alert" className="bg-curai-negativeBg text-curai-negative rounded p-3">{error}</div>}{success&&<div role="status" className="bg-curai-positiveBg text-curai-positive rounded p-3">{success}</div>}
       {view==='stock'&&data.legacy.length>0&&<div className="bg-curai-warningBg border border-curai-warning p-3 rounded text-sm"><strong>Требуется сверка начальных остатков.</strong> Старые недостоверные цифры не считаются партиями. {data.legacy.length} карточек: {data.legacy.map(m=>m.name+' ('+format(m.balance)+' '+m.unit+')').join(', ')}. {canEdit&&data.can_manage&&<Btn onClick={()=>setOpening(true)}>Ввести подтверждённый остаток</Btn>}</div>}
       {view==='stock'&&canEdit&&<div className="flex flex-wrap gap-2">
-        {data.can_manage&&<button type="button" className={buttonPrimaryClasses} onClick={()=>onNavigate?.('warehouse-receipt')}>+ Поступление</button>}
-        <Btn onClick={()=>onNavigate?.('warehouse-writeoff')}>− Списание</Btn>
-        {data.can_manage&&<><Btn onClick={()=>onNavigate?.('warehouse-transfer')}>Переместить</Btn><Btn onClick={()=>onNavigate?.('warehouse-inventory')}>Инвентаризация</Btn><Btn onClick={()=>setOpening(true)}>Начальный остаток</Btn></>}
+        {data.mode==='active'&&data.can_manage&&<button type="button" className={buttonPrimaryClasses} onClick={()=>onNavigate?.('warehouse-receipt')}>+ Поступление</button>}
+        {data.mode==='active'&&<Btn onClick={()=>onNavigate?.('warehouse-writeoff')}>− Списание</Btn>}
+        {data.can_manage&&<>{data.mode==='active'&&<><Btn onClick={()=>onNavigate?.('warehouse-transfer')}>Переместить</Btn><Btn onClick={()=>onNavigate?.('warehouse-inventory')}>Инвентаризация</Btn></>}<Btn onClick={()=>setOpening(true)}>Начальный остаток</Btn></>}
       </div>}
       {view==='settings'?<Setup data={data} submit={submit} busy={busy} user={user}/>:isOperation?(canOperate?<OperationForm key={view+version} kind={view} data={data} submit={submit} busy={busy} location={location}/>:<p>Недостаточно прав для проведения операции.</p>):
       <>

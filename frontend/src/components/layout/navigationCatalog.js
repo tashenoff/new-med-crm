@@ -13,7 +13,19 @@ export const warehouseMenuItems = [
     { key: 'warehouse-deleted', label: 'Удаленные материалы' }
   ];
 
-export const getNavigationMenu = (user, activeSection) => {
+export const legacyWarehouseMenuItems = [
+ {key:'warehouse-materials',label:'Материалы'},
+ {key:'warehouse-attention',label:'Требует внимания'},
+ {key:'warehouse-inventory',label:'Инвентаризация'},
+ {key:'warehouse-deleted',label:'Удаленные материалы'}
+];
+export const warehouseMenuFor = (user,mode) => {
+ if(mode==='paused'||mode==null)return [];
+ if(mode==='preparation'&&user?.role==='super_admin')return warehouseMenuItems.filter(i=>['warehouse-stock','warehouse-materials','warehouse-settings','warehouse-history','warehouse-deleted'].includes(i.key));
+ if(mode==='active')return warehouseMenuItems;
+ return legacyWarehouseMenuItems;
+};
+export const getNavigationMenu = (user, activeSection, warehouseMode='legacy') => {
   const hasPermission = permission => allowed(user, permission);
 
   // Структура меню с поддержкой подразделов
@@ -49,9 +61,10 @@ export const getNavigationMenu = (user, activeSection) => {
     }
 
     if (activeSection === 'warehouse') {
+      if(!canOpenSpace(user,'warehouse')||warehouseMode==='paused'||warehouseMode==null)return [];
       return [
         { key: 'warehouse-label', label: 'Приход / Расход', type: 'warehouse-label' },
-        ...warehouseMenuItems.map(item => ({
+        ...warehouseMenuFor(user,warehouseMode).map(item => ({
           ...item,
           type: 'warehouse-item'
         }))
@@ -174,6 +187,7 @@ export const getSearchNavigation = (user) => {
   if (canOpenSpace(user, 'warehouse')) {
     entries.push({ key: 'warehouse', label: '\u0421\u043a\u043b\u0430\u0434', section: 'warehouse' });
   }
+  if (user?.role==='super_admin'&&user?.is_active!==false) entries.push({key:'marketplace',label:'Маркетплейс',section:'hms'});
   return entries;
 };
 export const normalizeNavigationQuery = (value) => value.toLocaleLowerCase('ru-RU').trim().replace(/\s+/g, ' ');

@@ -1,5 +1,6 @@
 import React, { useState, useContext } from 'react';
 import AuthContext from '../../../context/AuthContextValue';
+import WarehouseModuleContext from '../../../context/WarehouseModuleContext';
 import { canAction } from '../../../utils/permissions';
 import ClinicalConsumption from './ClinicalConsumption';
 import { completionRequest, ledgerFetch } from '../../../utils/accountingLedger';
@@ -7,7 +8,8 @@ export function useTreatmentExecution(plan, onUpdate) {
 const [loading, setLoading] = useState(false);
 const [warehouseOptions,setWarehouseOptions]=useState(null);
 const user=useContext(AuthContext)?.user;
-const canConsume=canAction(user,'warehouse_view','warehouse_edit','patients_view','patients_edit');
+const {mode}=useContext(WarehouseModuleContext);
+const canConsume=mode==='active'&&canAction(user,'warehouse_view','warehouse_edit','patients_view','patients_edit');
 const offerMaterials=async (service=null,component=null,occurrenceId=null) => {
   if(!canConsume) return;
   try {

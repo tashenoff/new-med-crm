@@ -1,7 +1,7 @@
 import React from 'react';
 import CuraiIcon from '../common/CuraiIcon';
 import NavigationItem from './NavigationItem';
-import { getNavigationMenu, warehouseMenuItems } from './navigationCatalog';
+import { getNavigationMenu, warehouseMenuFor } from './navigationCatalog';
 
 const Navigation = ({
   activeTab,
@@ -12,26 +12,27 @@ const Navigation = ({
   user,
   activeSection,
   warehouseView,
+  warehouseMode = "legacy",
   onWarehouseSectionChange,
   onToggleSidebar
 }) => {
   const [expandedSections, setExpandedSections] = React.useState({
     statistics: true // Автоматически раскрываем статистику
   });
-  const [warehouseActiveItem, setWarehouseActiveItem] = React.useState(warehouseMenuItems[0].key);
+  const [warehouseActiveItem, setWarehouseActiveItem] = React.useState(warehouseView||"warehouse-materials");
 
   React.useEffect(() => {
     if (activeSection === 'warehouse') {
-      setWarehouseActiveItem(warehouseMenuItems[0].key);
+      setWarehouseActiveItem(warehouseView||warehouseMenuFor(user,warehouseMode)[0]?.key);
     }
   }, [activeSection]);
 
   React.useEffect(() => {
     if (!warehouseView) return;
-    const match = warehouseMenuItems.find(item => item.key === warehouseView);
-    setWarehouseActiveItem(match ? match.key : warehouseMenuItems[0].key);
-  }, [warehouseView]);
-  const getMenuStructure = () => getNavigationMenu(user, activeSection);
+    const match = warehouseMenuFor(user,warehouseMode).find(item => item.key === warehouseView);
+    setWarehouseActiveItem(match ? match.key : warehouseMenuFor(user,warehouseMode)[0]?.key);
+  }, [warehouseView,warehouseMode]);
+  const getMenuStructure = () => getNavigationMenu(user, activeSection,warehouseMode);
 
   const handleTabClick = (tabKey) => {
     setActiveTab(tabKey);
@@ -110,6 +111,7 @@ const Navigation = ({
           return null;
         })}
       </div>
+      {user?.role==="super_admin"&&user?.is_active!==false&&<div className="border-t border-curai-border pt-2"><NavigationItem label="Маркетплейс" icon="marketplace" collapsed={collapsed} active={activeTab==="marketplace"} onClick={()=>handleTabClick("marketplace")}/></div>}
       <div className="curai-sidebar-footer"><NavigationItem label={sidebarOpen ? 'Свернуть меню' : 'Развернуть меню'} icon={sidebarOpen ? 'collapse' : 'expand'} collapsed={collapsed} expanded={sidebarOpen} onClick={toggleSidebar} /></div>
     </nav>
   </>;

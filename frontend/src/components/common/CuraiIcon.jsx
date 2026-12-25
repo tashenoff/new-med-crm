@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  Activity, Archive, ArrowDownLeft, ArrowUpRight, Bell, BookOpen, BriefcaseBusiness,
+  Activity, Archive, Store, ArrowDownLeft, ArrowUpRight, Bell, BookOpen, BriefcaseBusiness,
   CalendarDays, CalendarClock, ChartColumn, ChartNoAxesCombined, ChartPie,
   Check, CircleCheck, ClipboardList, ContactRound, DoorOpen, FolderOpen,
   Funnel, HeartPulse, HelpCircle, ListTodo, LogOut, Mail, Maximize2, Menu,
@@ -11,7 +11,7 @@ import {
 
 const icons = {
   menu: Menu, expand: PanelLeftOpen, collapse: PanelLeftClose, search: Search,
-  help: HelpCircle, notifications: Bell, logout: LogOut, plus: Plus,
+  marketplace: Store, help: HelpCircle, notifications: Bell, logout: LogOut, plus: Plus,
   fullscreen: Maximize2, closeFullscreen: Minimize2, chevron: ChevronDown,
   calendar: CalendarDays, patients: UsersRound, broadcast: Mail,
   statistics: ChartNoAxesCombined, doctors: Stethoscope, 'doctor-schedule': CalendarClock,
