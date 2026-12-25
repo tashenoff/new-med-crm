@@ -13,17 +13,11 @@ export const warehouseMenuItems = [
     { key: 'warehouse-deleted', label: 'Удаленные материалы' }
   ];
 
-export const legacyWarehouseMenuItems = [
- {key:'warehouse-materials',label:'Материалы'},
- {key:'warehouse-attention',label:'Требует внимания'},
- {key:'warehouse-inventory',label:'Инвентаризация'},
- {key:'warehouse-deleted',label:'Удаленные материалы'}
-];
 export const warehouseMenuFor = (user,mode) => {
- if(mode==='paused'||mode==null)return [];
+ if(mode==='legacy'||mode==='paused'||mode==null)return [];
  if(mode==='preparation'&&user?.role==='super_admin')return warehouseMenuItems.filter(i=>['warehouse-stock','warehouse-materials','warehouse-settings','warehouse-history','warehouse-deleted'].includes(i.key));
  if(mode==='active')return warehouseMenuItems;
- return legacyWarehouseMenuItems;
+ return [];
 };
 export const getNavigationMenu = (user, activeSection, warehouseMode='legacy') => {
   const hasPermission = permission => allowed(user, permission);
@@ -61,7 +55,7 @@ export const getNavigationMenu = (user, activeSection, warehouseMode='legacy') =
     }
 
     if (activeSection === 'warehouse') {
-      if(!canOpenSpace(user,'warehouse')||warehouseMode==='paused'||warehouseMode==null)return [];
+      if(!canOpenSpace(user,'warehouse')||warehouseMenuFor(user,warehouseMode).length===0)return [];
       return [
         { key: 'warehouse-label', label: 'Приход / Расход', type: 'warehouse-label' },
         ...warehouseMenuFor(user,warehouseMode).map(item => ({

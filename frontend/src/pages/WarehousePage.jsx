@@ -1,8 +1,5 @@
 import React,{useContext} from 'react';
 import WarehouseModuleContext from '../context/WarehouseModuleContext';
-import WarehouseMaterialsLegacy from '../components/warehouse/WarehouseMaterialsLegacy';
-import WarehouseInventory from '../components/warehouse/WarehouseInventory';
-import WarehouseAttention from '../components/warehouse/WarehouseAttention';
 import {useNavigate} from 'react-router-dom';
 import WarehouseMaterials from '../components/warehouse/WarehouseMaterials';
 import WarehouseLedger from '../components/warehouse/WarehouseLedger';
@@ -12,12 +9,9 @@ const WarehousePage = ({ user, warehouseView = 'warehouse-stock', onWarehouseSec
   const navigate=useNavigate();
   const isNew=mode==='active'||(mode==='preparation'&&user?.role==='super_admin');
   if(mode===null)return <div className="bg-curai-surface rounded p-6 space-y-3"><p>Не удалось определить состояние склада.</p><button className="curai-button curai-button-secondary" onClick={refresh}>Обновить</button></div>;
+  if(mode==='legacy')return <div className="bg-curai-surface border border-curai-border rounded-lg p-8 space-y-4"><h2 className="text-xl font-semibold text-curai-ink">Склад ещё не подключён</h2><p className="text-curai-muted">Подключите Склад 2.0 для учёта материалов, поступлений и списаний.</p>{user?.role==='super_admin'?<button className="curai-button curai-button-primary" onClick={()=>navigate('/marketplace')}>Открыть маркетплейс</button>:<p className="text-sm text-curai-muted">Для подключения обратитесь к суперадминистратору.</p>}</div>;
   if(mode==='paused')return <div className="bg-curai-surface rounded p-6 space-y-3"><h2 className="text-lg font-semibold">Склад приостановлен</h2><p>Партии, остатки и история сохранены. Операции недоступны.</p>{user?.role==='super_admin'&&<button className="curai-button curai-button-primary" onClick={()=>navigate('/marketplace')}>Маркетплейс</button>}</div>;
-  if(!isNew){
-    const legacyUser=mode==='preparation'?{...user,permissions:(user?.permissions||[]).filter(p=>!['warehouse_edit','warehouse_delete'].includes(p))}:user;
-    const legacyView=['warehouse-materials','warehouse-deleted','warehouse-inventory','warehouse-attention'].includes(warehouseView)?warehouseView:'warehouse-materials';
-    return <div className="space-y-4">{mode==='preparation'&&<p className="bg-curai-warningBg rounded p-3">Идёт подготовка нового склада. Старый учёт доступен только для чтения.</p>}{legacyView==='warehouse-inventory'?<WarehouseInventory user={legacyUser}/>:legacyView==='warehouse-attention'?<WarehouseAttention/>:<WarehouseMaterialsLegacy user={legacyUser} viewKey={legacyView} onOpenAiChat={mode==='legacy'?onOpenAiChat:undefined} onCloseAiChat={onCloseAiChat} aiChatSidebarOpen={aiChatSidebarOpen} materialRefreshTrigger={materialRefreshTrigger}/>}</div>;
-  }
+  if(!isNew)return <div className="bg-curai-surface border border-curai-border rounded p-6"><h2 className="text-lg font-semibold">Склад на подготовке</h2><p className="text-curai-muted mt-2">Суперадминистратор настраивает новый склад. Операции будут доступны после подключения.</p></div>;
   const renderSection = () => {
     if (warehouseView === 'warehouse-materials' || warehouseView === 'warehouse-deleted') {
       return <WarehouseMaterials

@@ -12,9 +12,9 @@ test('marketplace is searchable and directly accessible only to the active super
  assert.ok(getSearchNavigation(admin).some(x=>x.key==='marketplace'));
  assert.ok(!getSearchNavigation(warehouseStaff).some(x=>x.key==='marketplace'));
 });
-test('default legacy menu remains intact and preparation exposes only initial setup',()=>{
+test('legacy interface is hidden and preparation exposes only initial setup',()=>{
  const keys=(user,mode)=>warehouseMenuFor(user,mode).map(x=>x.key);
- assert.deepEqual(keys(admin,'legacy'),['warehouse-materials','warehouse-attention','warehouse-inventory','warehouse-deleted']);
+ assert.deepEqual(keys(admin,'legacy'),[]);
  assert.ok(!keys(admin,'preparation').includes('warehouse-receipt'));
  assert.ok(keys(admin,'preparation').includes('warehouse-settings'));
  assert.deepEqual(keys(warehouseStaff,'preparation'),keys(warehouseStaff,'legacy'));
