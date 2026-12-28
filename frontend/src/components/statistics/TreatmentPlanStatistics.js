@@ -297,6 +297,13 @@ const TreatmentPlanStatistics = () => {
           </div>
 
           {/* Financial Statistics */}
+          {statistics.metric_basis && (
+            <div className="text-sm text-curai-muted">
+              Стоимость после скидок, оплаты, распределённые по услугам, и задолженность по позициям планов за период их создания. Фактические поступления за день смотрите в разделе «Операции».
+              {!!statistics.overview.unallocated_recorded_paid && <p>Не распределено по услугам: {statistics.overview.unallocated_recorded_paid.toLocaleString()} ₸ (не включено в оплату услуг).</p>}
+              {!!statistics.overview.plans_missing_service_rows && <p>Планов с суммой, но без позиций услуг: {statistics.overview.plans_missing_service_rows}. Требуется сверка.</p>}
+            </div>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <StatCard
               title="Общая стоимость"

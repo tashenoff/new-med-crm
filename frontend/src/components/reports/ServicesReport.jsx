@@ -138,7 +138,7 @@ const ServicesSummary = () => {
     if (!data?.items) return [];
     if (!showOnlyDebt) return data.items;
     return data.items.filter(item => {
-      const outstanding = (item.total_expected || 0) - (item.total_paid || 0);
+      const outstanding = item.total_outstanding ?? Math.max(0, (item.total_expected || 0) - (item.total_paid || 0));
       return outstanding > 0;
     });
   }, [data, showOnlyDebt]);
@@ -152,7 +152,7 @@ const ServicesSummary = () => {
     return {
       total_expected: totalExpected,
       total_paid: totalPaid,
-      total_outstanding: totalExpected - totalPaid,
+      total_outstanding: filteredItems.reduce((sum, item) => sum + (item.total_outstanding ?? Math.max(0, (item.total_expected || 0) - (item.total_paid || 0))), 0),
       services_count: filteredItems.length
     };
   }, [filteredItems, data, showOnlyDebt]);
@@ -428,7 +428,7 @@ const ServicesSummary = () => {
                 </tr>
               ) : (
                 filteredItems.map((item, index) => {
-                  const outstanding = item.total_expected - item.total_paid;
+                  const outstanding = item.total_outstanding ?? Math.max(0, item.total_expected - item.total_paid);
                   return (
                     <tr
                       key={index}

@@ -134,7 +134,7 @@ const ServiceDetailModal = ({
                 </thead>
                 <tbody className="divide-y divide-curai-border ">
                   {data.patients.map((patient, index) => {
-                    const outstanding = patient.total_expected - patient.total_paid;
+                    const outstanding = patient.total_outstanding ?? Math.max(0, patient.total_expected - patient.total_paid);
                     return (
                       <tr key={patient.patient_id || index} className="hover:bg-curai-subtle transition-colors">
                         <td className="px-4 py-3 text-sm font-medium text-curai-ink ">
