@@ -4,14 +4,15 @@ from services.appointment_status_policy import guard_appointment_status
 from services.appointment_scheduling import validate_booking, needs_booking_validation, resolve_booking_time
 from services.monthly_schedule import effective_doctor_schedule, find_doctor_plan
 from services.period_schedule import load_schedule_month
-from services.service_report_operations import deposit_report_event
+from services.service_report_operations import deposit_report_event, CLINIC_TZ
+from services.appointment_creator import creator_fields, hide_creator_for_patient
 from services.deposit_payment import deposit_payment_fields
 from services.booking_deposit_refund import refunded_amount
 from permission_policy import has_permission
 from fastapi import APIRouter, HTTPException, Depends, status
 from pydantic import BaseModel
 from typing import List, Optional, Union
-from datetime import datetime
+from datetime import datetime, date, timedelta, timezone
 from enum import Enum
 from motor.motor_asyncio import AsyncIOMotorDatabase
 import uuid
@@ -516,7 +517,7 @@ async def create_appointment(
     appointment_dict = await resolve_booking_time(db, appointment_dict)
     guard_appointment_status(appointment.dict(), appointment.status)
     appointment_obj = Appointment(**appointment_dict)
-    appointment_doc = appointment_obj.dict()
+    appointment_doc = {**appointment_obj.dict(), **creator_fields(current_user)}
     if (appointment_obj.deposit or 0) > 0 and current_user.role != UserRole.PATIENT:
         entry = deposit_report_event(appointment_doc, 0, appointment_deposit_kzt(appointment_doc),
                                      current_user.id, datetime.utcnow())
@@ -794,6 +795,9 @@ async def get_appointments(
                     "reason": {"$ifNull": ["$reason", ""]},
                     "notes": {"$ifNull": ["$notes", ""]},
                     "patient_notes": {"$ifNull": ["$patient_notes", ""]},
+                    "created_by": 1,
+                    "created_by_role": 1,
+                    "creation_source": {"$ifNull": ["$creation_source", "unknown"]},
                     "created_at": 1,
                     "updated_at": 1,
                     "patient_name": "$patient.full_name",
@@ -814,7 +818,7 @@ async def get_appointments(
         appointments = await db.appointments.aggregate(pipeline).to_list(length=None if patient_id else 10000)
         print(f"Загружено {len(appointments)} appointments")
         
-        return [AppointmentWithDetails(**appointment) for appointment in appointments]
+        return [AppointmentWithDetails(**hide_creator_for_patient(appointment, current_user)) for appointment in appointments]
     
     except Exception as e:
         print(f"Ошибка в get_appointments: {str(e)}")
@@ -822,6 +826,39 @@ async def get_appointments(
         import traceback
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Ошибка при загрузке записей: {str(e)}")
+
+
+@appointments_router.get("/creation-statistics")
+async def appointment_creation_statistics(
+    date_from: date, date_to: date,
+    current_user: UserInDB = Depends(get_current_active_user),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+):
+    if current_user.role not in (UserRole.ADMIN, UserRole.SUPER_ADMIN) or not has_permission(current_user, "calendar_view"):
+        raise HTTPException(403, "Clinic booking statistics require management access")
+    if date_to < date_from or (date_to - date_from).days > 365 or date_to == date.max:
+        raise HTTPException(422, "Select a creation period of at most 366 days")
+    start = datetime.combine(date_from, datetime.min.time(), tzinfo=CLINIC_TZ).astimezone(timezone.utc)
+    end = datetime.combine(date_to + timedelta(days=1), datetime.min.time(), tzinfo=CLINIC_TZ).astimezone(timezone.utc)
+    rows = await db.appointments.aggregate([
+        {"$match": {"created_at": {"$gte": start, "$lt": end}}},
+        {"$group": {"_id": {"created_by": "$created_by", "role": "$created_by_role",
+                            "source": "$creation_source"}, "count": {"$sum": 1}}},
+    ]).to_list(None)
+    counts = []
+    for row in rows:
+        identity = row["_id"]
+        source = identity.get("source") or "unknown"
+        if source == "staff" and not identity.get("created_by"):
+            source = "unknown"
+        counts.append({"created_by": identity.get("created_by") if source == "staff" else None,
+                       "created_by_role": identity.get("role"),
+                       "creation_source": source, "count": row["count"]})
+    return {"date_from": date_from, "date_to": date_to, "timezone": str(CLINIC_TZ),
+            "basis": "appointment_created_at", "coverage": "existing_appointments_including_cancelled_excludes_deleted",
+            "total": sum(row["count"] for row in counts),
+            "unknown_count": sum(row["count"] for row in counts if row["creation_source"] == "unknown"),
+            "items": counts}
 
 
 @appointments_router.get("/{appointment_id}", response_model=AppointmentWithDetails)
@@ -909,6 +946,9 @@ async def get_appointment(
                 "reason": 1,
                 "notes": 1,
                 "patient_notes": {"$ifNull": ["$patient_notes", None]},
+                "created_by": 1,
+                "created_by_role": 1,
+                "creation_source": {"$ifNull": ["$creation_source", "unknown"]},
                 "created_at": 1,
                 "updated_at": 1,
                 "patient_name": "$patient.full_name",
@@ -936,7 +976,7 @@ async def get_appointment(
     elif current_user.role == UserRole.DOCTOR and current_user.doctor_id != appointment["doctor_id"]:
         raise HTTPException(status_code=403, detail="Access denied")
     
-    return AppointmentWithDetails(**appointment)
+    return AppointmentWithDetails(**hide_creator_for_patient(appointment, current_user))
 
 
 @appointments_router.put("/{appointment_id}", response_model=Appointment)

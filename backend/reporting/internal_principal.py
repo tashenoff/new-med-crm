@@ -12,9 +12,9 @@ _principal = ContextVar("medcrm_portal_principal", default=None)
 
 
 @contextmanager
-def internal_principal(user):
+def internal_principal(user, *, clinic_cash=False):
     token = secrets.token_urlsafe(32)
-    marker = _principal.set((token, user))
+    marker = _principal.set((token, user, clinic_cash))
     try:
         yield token
     finally:
@@ -26,3 +26,9 @@ def get_internal_user(credential):
     if context is not None and isinstance(credential, str) and compare_digest(credential, context[0]):
         return context[1].model_copy(deep=True)
     return None
+
+
+def clinic_cash_allowed(user):
+    """True only for an explicitly granted, request-local cash report call."""
+    context = _principal.get()
+    return bool(context and context[2] and context[1].id == user.id)

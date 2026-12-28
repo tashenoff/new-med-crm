@@ -49,3 +49,25 @@ def service_report_amounts(plan):
             for index, share in shares.items():
                 amounts[index][1] += share
     return [(expected / 100, paid / 100) for expected, paid, _ in amounts]
+
+
+def service_name_for_report(row):
+    return (row.get("service_name") or "").strip() or "Без названия"
+
+
+def plan_report_amounts(plan):
+    """Integer minor-unit net charges, allocated service payments and row debt.
+
+    Cash receipts are a separate metric. Legacy aggregate amounts which cannot
+    be allocated to any service are not treated as completed service payments.
+    """
+    rows = service_report_amounts(plan)
+    amounts = [(cents(net), cents(paid)) for net, paid in rows]
+    expected = sum(net for net, _ in amounts)
+    paid = sum(value for _, value in amounts)
+    return expected, paid, sum(max(0, net - value) for net, value in amounts)
+
+
+def money_values(expected, paid, outstanding):
+    return {"total_cost": expected / 100, "total_paid": paid / 100,
+            "outstanding_amount": outstanding / 100}

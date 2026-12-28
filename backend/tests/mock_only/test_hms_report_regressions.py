@@ -126,3 +126,25 @@ def test_statistics_date_only_includes_whole_last_day():
     assert query["$gte"] <= datetime(2026, 10, 31, 23, 59, 59, 999999) < query["$lt"]
     asyncio.run(StatisticsService(db).get_treatment_plan_statistics(date_to="2026-10-31T15:30:00"))
     assert db.treatment_plans.find.call_args.args[0]["created_at"] == {"$lte": datetime(2026, 10, 31, 15, 30)}
+
+
+def test_plan_statistics_and_service_report_reconcile_discounts_and_allocations(modules, monkeypatch):
+    from services.statistics_service import StatisticsService
+    routes = importlib.import_module("routers.services_router")
+    p = dict(id="p",patient_id="patient",created_at=datetime(2026,10,10),total_cost=150000,paid_amount=70000,
+        accounting_events=[{"kind":"receipt"}],services=[
+            dict(service_name="A",total_price=100000,discount_amount=50000,paid_amount=60000),
+            dict(service_name="B",total_price=50000,paid_amount=0),
+        ])
+    db = Mock()
+    db.treatment_plans.find.return_value.to_list = AsyncMock(return_value=[p])
+    monkeypatch.setattr(routes, "db", db)
+    report = asyncio.run(routes.get_services_report(year=2026,month=10,current_user=MANAGER))
+    stats = asyncio.run(StatisticsService(db).get_treatment_plan_statistics("2026-10-01","2026-10-31"))
+    t, o = report["totals"], stats["overview"]
+    assert (t["total_expected"],t["total_paid"],t["total_outstanding"]) == (100000,60000,50000)
+    assert (o["total_cost"],o["total_paid"],o["outstanding_amount"]) == (100000,60000,50000)
+    assert o["unallocated_recorded_paid"] == 10000
+    month = stats["monthly_statistics"][0]
+    assert (month["total_cost"],month["paid_amount"],month["outstanding_amount"]) == (100000,60000,50000)
+    assert p["total_cost"] == 150000 and p["paid_amount"] == 70000

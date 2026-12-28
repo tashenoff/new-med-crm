@@ -375,7 +375,8 @@ async def assign_lead_to_manager(
 async def convert_lead_to_client(
     lead_id: str,
     conversion_data: LeadConversion,
-    db: AsyncIOMotorDatabase = Depends(get_database)
+    db: AsyncIOMotorDatabase = Depends(get_database),
+    current_user=Depends(get_current_active_user),
 ):
     """Конвертировать лида в клиента или пациента"""
     try:
@@ -398,7 +399,7 @@ async def convert_lead_to_client(
                 lead_id,
                 conversion_data.create_hms_patient,
                 conversion_data.create_appointment,
-                appointment_data
+                appointment_data, creator=current_user
             )
             
             return {
@@ -657,6 +658,8 @@ async def schedule_appointment_from_lead(
                                          current_user.id, new_appointment["created_at"])
             if entry:
                 new_appointment["deposit_report_events"] = [entry]
+        from services.appointment_creator import creator_fields
+        new_appointment.update(creator_fields(current_user))
         await appointments_collection.insert_one(new_appointment)
         
         # Вычисляем фактическую сумму депозита и обновляем лид

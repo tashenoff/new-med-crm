@@ -11,6 +11,7 @@ from .client_service import ClientService
 from ..models.lead import LeadStatus
 from services.patient_phone import normalize_patient_phone
 from services.appointment_scheduling import resolve_booking_time
+from services.appointment_creator import creator_fields
 from services.patient_origin import crm_lead_origin, patient_notes_from_lead
 
 
@@ -70,7 +71,8 @@ class IntegrationService:
         lead_id: str,
         create_hms_patient: bool = True,
         create_appointment: bool = False,
-        appointment_data: Optional[Dict[str, Any]] = None
+        appointment_data: Optional[Dict[str, Any]] = None,
+        *, creator=None
     ) -> Dict[str, Any]:
         """Конвертировать лида в пациента HMS"""
 
@@ -153,6 +155,7 @@ class IntegrationService:
             })
             
             appointment_data = await resolve_booking_time(self.db, appointment_data)
+            appointment_data.update(creator_fields(creator))
             await self.appointments_collection.insert_one(appointment_data)
             from services.notification_sender import notify_created_appointment
             await notify_created_appointment(self.db, appointment_data)
@@ -259,7 +262,8 @@ class IntegrationService:
         self, 
         client_id: str,
         create_appointment: bool = False,
-        appointment_data: Optional[Dict[str, Any]] = None
+        appointment_data: Optional[Dict[str, Any]] = None,
+        *, creator=None
     ) -> Dict[str, Any]:
         """Конвертировать клиента CRM в пациента HMS"""
 
@@ -337,6 +341,7 @@ class IntegrationService:
             })
             
             appointment_data = await resolve_booking_time(self.db, appointment_data)
+            appointment_data.update(creator_fields(creator))
             await self.appointments_collection.insert_one(appointment_data)
             from services.notification_sender import notify_created_appointment
             await notify_created_appointment(self.db, appointment_data)

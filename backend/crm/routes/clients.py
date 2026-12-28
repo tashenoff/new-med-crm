@@ -11,6 +11,7 @@ from ..schemas.client_schemas import ClientCreate, ClientUpdate, ClientResponse,
 from ..models.client import ClientStatus, Client
 
 from ..dependencies import get_database
+from routers.auth import get_current_active_user
 
 def client_to_response(client: Client) -> ClientResponse:
     """Преобразует модель клиента в схему ответа"""
@@ -127,7 +128,8 @@ async def convert_client_to_hms_patient(
     create_appointment: bool = Query(False, description="Создать запись на прием"),
     appointment_date: Optional[str] = Query(None, description="Дата записи (YYYY-MM-DD HH:MM)"),
     appointment_doctor_id: Optional[str] = Query(None, description="ID врача"),
-    db: AsyncIOMotorDatabase = Depends(get_database)
+    db: AsyncIOMotorDatabase = Depends(get_database),
+    current_user=Depends(get_current_active_user),
 ):
     """Конвертировать клиента в пациента HMS"""
     try:
@@ -148,7 +150,7 @@ async def convert_client_to_hms_patient(
         result = await integration_service.convert_client_to_hms_patient(
             client_id,
             create_appointment,
-            appointment_data
+            appointment_data, creator=current_user
         )
         
         return {

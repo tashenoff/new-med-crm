@@ -356,19 +356,25 @@ class TermsTests(unittest.IsolatedAsyncioTestCase):
         service.client_service.create_client = AsyncMock(return_value=SimpleNamespace(id="synthetic-crm-client"))
         service.client_service.link_to_hms_patient = AsyncMock()
         result = await service.convert_lead_to_patient("synthetic-convert", True, True, {
-            "doctor_id": "d1", "appointment_date": "2026-11-03", "appointment_time": "12:00"})
+             "doctor_id": "d1", "appointment_date": "2026-11-03", "appointment_time": "12:00", "created_by":"spoof"},
+            creator=SimpleNamespace(id="crm-registrar", role="administrator"))
         self.send.assert_awaited_once()
         appointment = await self.db.appointments.find_one({"id": result["appointment_id"]})
+        self.assertEqual(appointment["created_by"], "crm-registrar")
+        self.assertEqual(appointment["creation_source"], "staff")
         await notify_created_appointment(self.db, appointment)
         self.send.assert_awaited_once()
         self.send.reset_mock()
         client = Client(id="synthetic-crm-client-two", first_name="Synthetic", last_name="Client", phone="+70000000002")
         service.client_service.get_client_by_id = AsyncMock(return_value=client)
         result = await service.convert_client_to_hms_patient(client.id, True, {
-            "doctor_id": "d1", "appointment_date": "2026-11-04", "appointment_time": "13:00"})
+             "doctor_id": "d1", "appointment_date": "2026-11-04", "appointment_time": "13:00", "created_by":"spoof"},
+            creator=SimpleNamespace(id="crm-registrar", role="administrator"))
         self.send.assert_awaited_once()
         self.assertIn("/consent/#", self.send.call_args.args[0].text)
         appointment = await self.db.appointments.find_one({"id": result["appointment_id"]})
+        self.assertEqual(appointment["created_by"], "crm-registrar")
+        self.assertEqual(appointment["creation_source"], "staff")
         await notify_created_appointment(self.db, appointment)
         self.send.assert_awaited_once()
 

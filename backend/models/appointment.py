@@ -185,6 +185,9 @@ class AppointmentUpdate(AttributionDimensions):
 
 class AppointmentWithDetails(AttributionDimensions):
     """Appointment model with detailed information (for API responses)"""
+    created_by: Optional[str] = None
+    created_by_role: Optional[str] = None
+    creation_source: str = "unknown"
     id: str
     patient_id: str
     doctor_id: str

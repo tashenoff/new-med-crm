@@ -280,7 +280,8 @@ async def read_resource(request, section, arguments, grant, current, sections):
                     is_active=True, permissions=permitted, hashed_password="internal-mcp-not-a-password")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=request.app), base_url="http://mcp-internal",
                                  follow_redirects=False, timeout=15) as client:
-        with internal_principal(user) as credential:
+        with internal_principal(user, clinic_cash=(section.key == "finance_cash" and
+                path == "/api/reports/services-report/operations")) as credential:
             async with client.stream("GET", path, params=query, headers={"Authorization": "Bearer " + credential}) as result:
                 if result.status_code != 200:
                     fail(result.status_code if result.status_code in {400, 401, 403, 404, 409, 422} else 503,

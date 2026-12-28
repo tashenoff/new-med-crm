@@ -66,13 +66,14 @@ def test_first_touch_scheduling_keeps_patient_link_and_contacted_status(monkeypa
     db.doctors.find_one = AsyncMock(return_value={"full_name": "Doctor"})
     result = asyncio.run(routes.schedule_appointment_from_lead("first", {
         "appointment_date": "2026-10-08", "appointment_time": "10:00",
-        "end_time": "10:30", "doctor_id": "doctor-a",
-    }, db))
+        "end_time": "10:30", "doctor_id": "doctor-a", "created_by":"spoof",
+    }, db, SimpleNamespace(id="registrar",role="administrator")))
 
     assert result["patient_id"] == "patient-a"
     db.patients.insert_one.assert_not_awaited()
     appointment = db.appointments.insert_one.call_args.args[0]
     assert appointment["status"] == "confirmed"
+    assert appointment["created_by"] == "registrar" and appointment["creation_source"] == "staff"
     assert appointment["patient_id"] == "patient-a"
     assert appointment["appointment_date"] == "2026-10-08"
     assert appointment["source"] == "phone"

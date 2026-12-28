@@ -182,3 +182,26 @@ def test_minimum_appointment_duration_is_thirty_minutes(harness, method, end):
     assert response.status_code == 400, response.text
     assert "30" in response.json()["detail"]
     assert h.db.appointments.rows == before
+
+
+def test_new_booking_creator_is_authenticated_and_immutable(harness):
+    h = harness
+    response = h.client.post("/api/appointments", json={**create_payload(h),
+        "created_by":"forged-user","created_by_role":"patient","creation_source":"self_booking"})
+    assert response.status_code == 200,response.text
+    booking_id=response.json()["id"]
+    before=next(row for row in h.db.appointments.rows if row["id"]==booking_id)
+    assert before["creation_source"]=="staff" and before["created_by"]=="fixture-manager"
+    creator=before["created_by"]
+    amended=h.client.put("/api/appointments/"+booking_id,json={"notes":"updated","created_by":"forged-again"})
+    assert amended.status_code==200,amended.text
+    after=next(row for row in h.db.appointments.rows if row["id"]==booking_id)
+    assert after["created_by"]==creator
+
+
+def test_self_booking_never_becomes_staff_credit():
+    from services.appointment_creator import creator_fields
+    from types import SimpleNamespace
+    assert creator_fields(SimpleNamespace(id="patient",role="patient"))=={
+        "created_by":None,"created_by_role":"patient","creation_source":"self_booking"}
+    assert creator_fields(None)["creation_source"]=="unknown"

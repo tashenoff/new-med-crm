@@ -2,6 +2,7 @@
 Statistics service - business logic for statistics calculations
 """
 from services.consultation_archive import ACTIVE_CONSULTATION_PLAN
+from services.service_report_amounts import plan_report_amounts, money_values, cents
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from datetime import datetime, timedelta
 from typing import Optional, Dict, Any, List
@@ -346,6 +347,9 @@ class StatisticsService:
         
         total_cost = 0
         total_paid = 0
+        total_outstanding = 0
+        unallocated_paid = 0
+        missing_service_plans = 0
         
         for plan in all_plans:
             status = plan.get('status', 'draft')
@@ -357,16 +361,12 @@ class StatisticsService:
             payment_status = plan.get('payment_status', 'unpaid')
             payment_counts[payment_status] = payment_counts.get(payment_status, 0) + 1
             
-            plan_total_cost = plan.get('total_cost', 0) or 0
-            plan_paid_amount = plan.get('paid_amount', 0) or 0
-            
-            if plan_total_cost < 0:
-                plan_total_cost = 0
-            if plan_paid_amount < 0:
-                plan_paid_amount = 0
-                
+            plan_total_cost, plan_paid_amount, plan_debt = plan_report_amounts(plan)
             total_cost += plan_total_cost
             total_paid += plan_paid_amount
+            total_outstanding += plan_debt
+            unallocated_paid += max(0, cents(plan.get("paid_amount")) - plan_paid_amount)
+            missing_service_plans += int(not plan.get("services") and bool(plan.get("total_cost") or plan.get("paid_amount")))
         
         completed_plans = execution_counts.get('completed', 0)
         no_show_plans = execution_counts.get('no_show', 0)
@@ -385,20 +385,15 @@ class StatisticsService:
                         'completed': 0,
                         'no_show': 0,
                         'total_cost': 0,
-                        'paid_amount': 0
+                        'paid_amount': 0,
+                        'outstanding_amount': 0
                     }
                 monthly_stats[month_key]['created'] += 1
                 
-                month_total_cost = plan.get('total_cost', 0) or 0
-                month_paid_amount = plan.get('paid_amount', 0) or 0
-                
-                if month_total_cost < 0:
-                    month_total_cost = 0
-                if month_paid_amount < 0:
-                    month_paid_amount = 0
-                    
+                month_total_cost, month_paid_amount, month_debt = plan_report_amounts(plan)
                 monthly_stats[month_key]['total_cost'] += month_total_cost
                 monthly_stats[month_key]['paid_amount'] += month_paid_amount
+                monthly_stats[month_key]['outstanding_amount'] += month_debt
                 
                 if plan.get('execution_status') == 'completed':
                     monthly_stats[month_key]['completed'] += 1
@@ -412,15 +407,16 @@ class StatisticsService:
         overdue_plans = payment_counts.get('overdue', 0)
         
         return {
+            "metric_basis": "net_service_charges_and_allocated_payments_by_plan_creation_date",
             "overview": {
                 "total_plans": total_plans,
                 "completed_plans": completed_plans,
                 "no_show_plans": no_show_plans,
                 "completion_rate": round((completed_plans / total_plans * 100) if total_plans > 0 else 0, 1),
                 "no_show_rate": round((no_show_plans / total_plans * 100) if total_plans > 0 else 0, 1),
-                "total_cost": total_cost,
-                "total_paid": total_paid,
-                "outstanding_amount": max(0, total_cost - total_paid),
+                **money_values(total_cost, total_paid, total_outstanding),
+                "unallocated_recorded_paid": unallocated_paid / 100,
+                "plans_missing_service_rows": missing_service_plans,
                 "collection_rate": round((total_paid / total_cost * 100) if total_cost > 0 else 0, 1)
             },
             "status_distribution": status_counts,
@@ -431,8 +427,8 @@ class StatisticsService:
                 "unpaid_plans": unpaid_plans,
                 "partially_paid_plans": partially_paid_plans,
                 "overdue_plans": overdue_plans,
-                "total_revenue": total_paid,
-                "outstanding_revenue": max(0, total_cost - total_paid)
+                "total_revenue": total_paid / 100,
+                "outstanding_revenue": total_outstanding / 100
             },
             "monthly_statistics": [
                 {
@@ -440,8 +436,9 @@ class StatisticsService:
                     "created": data["created"],
                     "completed": data["completed"], 
                     "no_show": data["no_show"],
-                    "total_cost": data["total_cost"],
-                    "paid_amount": data["paid_amount"],
+                    "total_cost": data["total_cost"] / 100,
+                    "paid_amount": data["paid_amount"] / 100,
+                    "outstanding_amount": data["outstanding_amount"] / 100,
                     "collection_rate": round((data["paid_amount"] / data["total_cost"] * 100) if data["total_cost"] > 0 else 0, 1)
                 }
                 for month, data in sorted(monthly_stats.items())

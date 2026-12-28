@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from models.auth import UserRole
 from permission_policy import has_permission
 from reporting.service import RECEIPTS
+from reporting.internal_principal import clinic_cash_allowed
 from services.service_report_amounts import cents
 
 CASH_EVENTS = tuple(sorted(RECEIPTS | {"plan_advance", "patient_deposit_received"}))
@@ -26,7 +27,7 @@ def can_view_service_summary(user):
 
 
 def report_scope(user):
-    if user.role == UserRole.SUPER_ADMIN and can_view_service_summary(user):
+    if can_view_service_summary(user) and (user.role == UserRole.SUPER_ADMIN or clinic_cash_allowed(user)):
         return "all"
     if (user.id and user.role in (SUMMARY_ROLES | {UserRole.ADMINISTRATOR})
             and (has_permission(user, "patients_view") or can_view_service_summary(user))):

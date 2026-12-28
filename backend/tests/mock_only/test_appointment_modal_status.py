@@ -168,7 +168,7 @@ def harness(monkeypatch):
     app = FastAPI()
     app.include_router(routes.appointments_router, prefix="/api")
     app.dependency_overrides[routes.get_database] = lambda: db
-    app.dependency_overrides[routes.get_current_active_user] = lambda: SimpleNamespace(role=UserRole.SUPER_ADMIN)
+    app.dependency_overrides[routes.get_current_active_user] = lambda: SimpleNamespace(id="fixture-manager", role=UserRole.SUPER_ADMIN, is_active=True, permissions=[])
     with TestClient(app) as client:
         yield SimpleNamespace(client=client, db=db, sender=sender, survey=survey)
 

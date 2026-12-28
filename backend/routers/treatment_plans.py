@@ -119,87 +119,39 @@ async def get_patient_statistics(
     # Получаем общее количество пациентов из коллекции patients
     total_patients_count = await db.patients.count_documents({})
     
-    # Aggregate patient statistics
-    pipeline = [
-        {"$match": ACTIVE_CONSULTATION_PLAN},
-        {
-            "$group": {
-                "_id": "$patient_id",
-                "total_plans": {"$sum": 1},
-                "completed_plans": {
-                    "$sum": {"$cond": [{"$eq": ["$execution_status", "completed"]}, 1, 0]}
-                },
-                "no_show_plans": {
-                    "$sum": {"$cond": [{"$eq": ["$execution_status", "no_show"]}, 1, 0]}
-                },
-                "total_cost": {"$sum": {"$ifNull": ["$total_cost", 0]}},
-                "total_paid": {"$sum": {"$ifNull": ["$paid_amount", 0]}},
-                "unpaid_plans": {
-                    "$sum": {"$cond": [{"$eq": ["$payment_status", "unpaid"]}, 1, 0]}
-                }
-            }
-        },
-        {
-            "$lookup": {
-                "from": "patients",
-                "localField": "_id",
-                "foreignField": "id",
-                "as": "patient"
-            }
-        },
-        {"$unwind": "$patient"},
-        {
-            "$project": {
-                "_id": 0,
-                "patient_id": "$_id",
-                "patient_name": "$patient.full_name",
-                "patient_phone": "$patient.phone",
-                "total_plans": 1,
-                "completed_plans": 1,
-                "no_show_plans": 1,
-                "total_cost": 1,
-                "total_paid": 1,
-                "outstanding_amount": {
-                    "$max": [0, {"$subtract": ["$total_cost", "$total_paid"]}]
-                },
-                "unpaid_plans": 1,
-                "completion_rate": {
-                    "$multiply": [
-                        {"$cond": {
-                            "if": {"$eq": ["$total_plans", 0]},
-                            "then": 0,
-                            "else": {"$divide": ["$completed_plans", "$total_plans"]}
-                        }},
-                        100
-                    ]
-                },
-                "no_show_rate": {
-                    "$multiply": [
-                        {"$cond": {
-                            "if": {"$eq": ["$total_plans", 0]},
-                            "then": 0,
-                            "else": {"$divide": ["$no_show_plans", "$total_plans"]}
-                        }},
-                        100
-                    ]
-                },
-                "collection_rate": {
-                    "$multiply": [
-                        {"$cond": {
-                            "if": {"$eq": ["$total_cost", 0]},
-                            "then": 0,
-                            "else": {"$divide": ["$total_paid", "$total_cost"]}
-                        }},
-                        100
-                    ]
-                }
-            }
-        },
-        {"$sort": {"total_cost": -1}}
-    ]
-    
-    patient_stats = await db.treatment_plans.aggregate(pipeline).to_list(None)
-    
+    from services.service_report_amounts import plan_report_amounts, money_values
+    plans = await db.treatment_plans.find(ACTIVE_CONSULTATION_PLAN, {
+        "_id": 0, "patient_id": 1, "services": 1, "paid_amount": 1,
+        "accounting_events": 1, "execution_status": 1, "payment_status": 1,
+    }).to_list(None)
+    grouped = {}
+    for plan in plans:
+        patient_id = plan.get("patient_id")
+        if not patient_id:
+            continue
+        row = grouped.setdefault(patient_id, {"patient_id": patient_id, "total_plans": 0,
+            "completed_plans": 0, "no_show_plans": 0, "unpaid_plans": 0,
+            "net": 0, "paid": 0, "debt": 0})
+        row["total_plans"] += 1
+        row["completed_plans"] += int(plan.get("execution_status") == "completed")
+        row["no_show_plans"] += int(plan.get("execution_status") == "no_show")
+        row["unpaid_plans"] += int(plan.get("payment_status") == "unpaid")
+        net, paid, debt = plan_report_amounts(plan)
+        row["net"] += net
+        row["paid"] += paid
+        row["debt"] += debt
+    patient_stats = []
+    patients = db.patients.find({"id": {"$in": list(grouped)}}, {"_id": 0, "id": 1, "full_name": 1, "phone": 1})
+    async for patient in patients:
+        row = grouped[patient["id"]].copy()
+        net, paid, debt = row.pop("net"), row.pop("paid"), row.pop("debt")
+        row.update(money_values(net, paid, debt),
+            patient_name=patient.get("full_name"), patient_phone=patient.get("phone"),
+            completion_rate=row["completed_plans"] / row["total_plans"] * 100,
+            collection_rate=paid / net * 100 if net else 0)
+        patient_stats.append(row)
+    patient_stats.sort(key=lambda row: row["total_cost"], reverse=True)
+
     return {
         "patient_statistics": patient_stats,
         "summary": {

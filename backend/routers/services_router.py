@@ -26,7 +26,7 @@ from services.service_report_operations import CLINIC_TZ, check_summary_scope, l
 
 # Import service
 from services.service_price_service import ServicePriceService
-from services.service_report_amounts import service_report_amounts
+from services.service_report_amounts import service_report_amounts, cents, service_name_for_report
 
 # Router
 services_api_router = APIRouter(tags=["Services"])
@@ -282,7 +282,9 @@ async def get_services_report(
             date_filter["assigned_doctor_id"] = {"$in": ids_list}
 
     # Получаем планы лечения с фильтром
-    treatment_plans = await db.treatment_plans.find(date_filter).to_list(10000)
+    treatment_plans = await db.treatment_plans.find(date_filter).to_list(10001)
+    if len(treatment_plans) > 10000:
+        raise HTTPException(422, "Select a narrower report period (maximum 10000 plans)")
 
     # Агрегируем по каждой услуге
     services_map = {}
@@ -293,9 +295,7 @@ async def get_services_report(
             continue
 
         for svc, (expected, paid) in zip(plan_services, service_report_amounts(plan)):
-            svc_name = svc.get("service_name", "").strip()
-            if not svc_name:
-                continue
+            svc_name = service_name_for_report(svc)
 
             svc_category = (svc.get("category") or "Без категории")
 
@@ -315,26 +315,32 @@ async def get_services_report(
                     "price": float(unit_price),
                     "total_expected": 0,
                     "total_paid": 0,
+                    "total_outstanding": 0,
                     "quantity_total": 0
                 }
 
-            services_map[svc_name]["total_expected"] += expected
+            services_map[svc_name]["total_expected"] += cents(expected)
             services_map[svc_name]["quantity_total"] += quantity
 
-            services_map[svc_name]["total_paid"] += paid
+            services_map[svc_name]["total_paid"] += cents(paid)
+            services_map[svc_name]["total_outstanding"] += max(0, cents(expected) - cents(paid))
 
     # Преобразуем в список и сортируем
     result = list(services_map.values())
     result.sort(key=lambda x: x["total_expected"], reverse=True)
 
     totals = {
-        "total_expected": sum(r["total_expected"] for r in result),
-        "total_paid": sum(r["total_paid"] for r in result),
-        "total_outstanding": sum(r["total_expected"] for r in result) - sum(r["total_paid"] for r in result),
+        "total_expected": sum(r["total_expected"] for r in result) / 100,
+        "total_paid": sum(r["total_paid"] for r in result) / 100,
+        "total_outstanding": sum(r["total_outstanding"] for r in result) / 100,
         "services_count": len(result)
     }
 
+    for row in result:
+        for field in ("total_expected", "total_paid", "total_outstanding"):
+            row[field] /= 100
     return {
+        "metric_basis": "net_service_charges_and_allocated_payments_by_plan_creation_date",
         "items": result,
         "totals": totals,
         "period": {
@@ -380,7 +386,9 @@ async def get_service_detail_report(
         }
 
     # Находим все планы лечения, содержащие данную услугу
-    all_plans = await db.treatment_plans.find(date_filter).to_list(10000)
+    all_plans = await db.treatment_plans.find(date_filter).to_list(10001)
+    if len(all_plans) > 10000:
+        raise HTTPException(422, "Select a narrower report period (maximum 10000 plans)")
 
     # Фильтруем планы, содержащие нужную услугу
     matching_plans = []
@@ -389,7 +397,7 @@ async def get_service_detail_report(
         if not plan_services:
             continue
         for svc in plan_services:
-            svc_name = svc.get("service_name", "").strip()
+            svc_name = service_name_for_report(svc)
             if svc_name.lower() == decoded_service_name.lower():
                 matching_plans.append(plan)
                 break
@@ -420,8 +428,9 @@ async def get_service_detail_report(
                 "patient_name": "",
                 "room_name": "Не указан",
                 "plans_count": 0,
-                "total_expected": 0.0,
-                "total_paid": 0.0,
+                "total_expected": 0,
+                "total_paid": 0,
+                "total_outstanding": 0,
                 "appointment_rooms": set()
             }
 
@@ -429,9 +438,10 @@ async def get_service_detail_report(
 
         plan_services = plan.get("services", [])
         for svc, (expected, paid) in zip(plan_services, service_report_amounts(plan)):
-            if svc.get("service_name", "").strip().lower() == decoded_service_name.lower():
-                patients_map[patient_id]["total_expected"] += expected
-                patients_map[patient_id]["total_paid"] += paid
+            if service_name_for_report(svc).lower() == decoded_service_name.lower():
+                patients_map[patient_id]["total_expected"] += cents(expected)
+                patients_map[patient_id]["total_paid"] += cents(paid)
+                patients_map[patient_id]["total_outstanding"] += max(0, cents(expected) - cents(paid))
 
         # Получаем информацию о кабинетах из связанных записей
         appointment_ids = plan.get("appointment_ids", [])
@@ -498,12 +508,15 @@ async def get_service_detail_report(
     result_patients.sort(key=lambda x: x["total_expected"], reverse=True)
 
     totals = {
-        "total_expected": sum(p["total_expected"] for p in result_patients),
-        "total_paid": sum(p["total_paid"] for p in result_patients),
-        "total_outstanding": sum(p["total_expected"] for p in result_patients) - sum(p["total_paid"] for p in result_patients),
+        "total_expected": sum(p["total_expected"] for p in result_patients) / 100,
+        "total_paid": sum(p["total_paid"] for p in result_patients) / 100,
+        "total_outstanding": sum(p["total_outstanding"] for p in result_patients) / 100,
         "patients_count": len(result_patients)
     }
 
+    for row in result_patients:
+        for field in ("total_expected", "total_paid", "total_outstanding"):
+            row[field] /= 100
     return {
         "service_name": decoded_service_name,
         "patients": result_patients,

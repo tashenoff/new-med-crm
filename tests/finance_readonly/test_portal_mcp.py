@@ -465,3 +465,171 @@ async def test_doctor_rate_actions_use_real_doctor_routes(synthetic, monkeypatch
         assert result.status_code==200,result.text
         await db.staff.update_one({"_id":"owner"},{"$pull":{"custom_permissions":"payroll_view"}})
         assert (await call(write["token"],"update_doctor_rate",args(dict(payment_value=99)))).status_code==403
+
+
+@pytest.mark.asyncio
+async def test_clinic_cash_explicit_grant_does_not_elevate_other_tools(synthetic, monkeypatch):
+    db, _ = synthetic
+    await seed(db)
+    import database
+    from routers import services_router
+    from server import app
+    monkeypatch.setattr(database, "db", db)
+    observed = []
+    async def load_report(report_db, **params):
+        assert report_db is db
+        observed.append(params)
+        return {"scope": params["scope"], "total": 200 if params["scope"] == "all" else 10}
+    monkeypatch.setattr(services_router, "load_report", load_report)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=API_ORIGIN) as client:
+        narrow = await create(client, ["finance"])
+        wide = await create(client, ["finance", "finance_cash"])
+        async def call(key, tool):
+            return await client.post(PORTAL_CALL_PATH, headers=token_header(key["token"]),
+                json={"name": tool, "arguments": {"resource": "operations", "query": {"day": "2026-12-14"}}})
+        assert (await call(narrow, "read_finance_cash")).status_code == 403
+        for key, tool, expected in ((narrow,"read_finance","mine"), (wide,"read_finance","mine"),
+                                    (wide,"read_finance_cash","all")):
+            response = await call(key, tool)
+            assert response.status_code == 200, response.text
+            assert response.json()["result"]["scope"] == expected
+        assert [row["scope"] for row in observed] == ["mine","mine","all"]
+        assert (await client.get("/api/reports/services-report/operations?day=2026-12-14",
+                                headers=token_header(wide["token"]))).status_code == 401
+        await client.patch("/api/modules/mcp/"+wide["connection"]["id"], headers=staff_header(),
+            json={"name":"cash revoked","sections":["finance"],"confirmed":True})
+        assert (await call(wide, "read_finance_cash")).status_code == 403
+        assert (await call(wide, "read_finance")).json()["result"]["scope"] == "mine"
+
+
+@pytest.mark.asyncio
+async def test_creation_statistics_uses_clinic_creation_day_and_unknown_bucket(synthetic, monkeypatch):
+    from datetime import datetime, timezone
+    import database
+    from server import app
+    db, _ = synthetic
+    await seed(db)
+    monkeypatch.setattr(database, "db", db)
+    def at(day, hour):
+        return datetime(2026,12,day,hour,tzinfo=timezone.utc)
+    await db.appointments.insert_many([
+        {"created_at":at(13,19),"appointment_date":"2027-01-01","created_by":"other","created_by_role":"admin","creation_source":"staff"},
+        {"created_at":at(14,9),"appointment_date":"2027-01-02","creation_source":"self_booking","created_by_role":"patient"},
+        {"created_at":at(14,18),"appointment_date":"2026-12-20"},
+        {"created_at":at(14,19),"appointment_date":"2026-12-14","created_by":"outside","creation_source":"staff"},
+    ])
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=API_ORIGIN) as client:
+        key = await create(client, ["calendar"])
+        response = await client.post(PORTAL_CALL_PATH,headers=token_header(key["token"]),
+            json={"name":"read_calendar","arguments":{"resource":"creation_statistics",
+                "query":{"date_from":"2026-12-14","date_to":"2026-12-14"}}})
+        assert response.status_code == 200,response.text
+        result = response.json()["result"]
+        assert result["total"] == 3 and result["unknown_count"] == 1
+        assert {row["creation_source"]:row["count"] for row in result["items"]} == {"staff":1,"self_booking":1,"unknown":1}
+        assert next(row for row in result["items"] if row["creation_source"]=="staff")["created_by"] == "other"
+        assert "outside" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_service_and_plan_statistics_same_net_and_patient_debt(synthetic, monkeypatch):
+    from datetime import datetime
+    import database
+    from routers import services_router, treatment_plans
+    from server import app
+    db, _ = synthetic
+    await seed(db)
+    monkeypatch.setattr(database, "db", db)
+    monkeypatch.setattr(services_router, "db", db)
+    monkeypatch.setattr(treatment_plans, "db", db)
+    await db.patients.insert_one({"id":"p","full_name":"Synthetic patient","phone":"70000000000"})
+    await db.treatment_plans.insert_one({"id":"plan","patient_id":"p","created_at":datetime(2026,12,14),
+        "total_cost":150000,"paid_amount":20000,"services":[{"service_name":"A","total_price":100000,
+        "discount_amount":50000,"paid_amount":20000},{"service_name":"B","total_price":50000,"paid_amount":0}]})
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=API_ORIGIN) as client:
+        key=await create(client,["finance","statistics"])
+        async def read(tool,args):
+            response=await client.post(PORTAL_CALL_PATH,headers=token_header(key["token"]),
+                json={"name":tool,"arguments":args})
+            assert response.status_code==200,response.text
+            return response.json()["result"]
+        report=await read("read_finance",{"resource":"summary","query":{"year":2026,"month":12}})
+        overview=await read("read_statistics",{"resource":"treatment_plans","query":{"date_from":"2026-12-01","date_to":"2026-12-31"}})
+        patients=await read("read_statistics",{"resource":"patient_treatment"})
+        t,o,p=report["totals"],overview["overview"],patients["patient_statistics"][0]
+        assert t["total_expected"]==o["total_cost"]==p["total_cost"]==100000
+        assert t["total_paid"]==o["total_paid"]==p["total_paid"]==20000
+        assert t["total_outstanding"]==o["outstanding_amount"]==p["outstanding_amount"]==80000
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(importlib.util.find_spec("mcp.server.streamable_http_manager") is None, reason="modern MCP SDK")
+async def test_cash_and_bookings_through_real_mcp_wire(synthetic, monkeypatch):
+    from datetime import datetime, timezone
+    import database
+    from server import app
+    from tools.finance_mcp.http_server import create_http_app, MCP_PATH
+    db, _ = synthetic
+    await seed(db)
+    monkeypatch.setattr(database, "db", db)
+    at = datetime(2026,12,14,10,tzinfo=timezone.utc)
+    await db.payment_logs.insert_many([
+        {"type":"deposit_topup","clinic_id":"synthetic","paid_at":at,"paid_by_id":"owner","amount":100,"payment_method":"cash"},
+        {"type":"deposit_topup","clinic_id":"synthetic","paid_at":at,"paid_by_id":"other","amount":250,"payment_method":"kaspi"},
+    ])
+    await db.appointments.insert_one({"created_at":at,"created_by":"other","created_by_role":"admin","creation_source":"staff"})
+    backend=httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=backend,base_url=API_ORIGIN) as client:
+        key=await create(client,["calendar","finance","finance_cash"])
+    sidecar=create_http_app(BINDING,api_transport=backend)
+    async with sidecar.router.lifespan_context(sidecar),httpx.AsyncClient(transport=httpx.ASGITransport(app=sidecar),
+        base_url=API_ORIGIN,headers={**token_header(key["token"]),"Accept":"application/json, text/event-stream",
+        "MCP-Protocol-Version":"2025-06-18"}) as client:
+        async def rpc(method,params):
+            response=await client.post(MCP_PATH,json={"jsonrpc":"2.0","id":1,"method":method,"params":params})
+            assert response.status_code==200,response.text
+            return response.json()["result"]
+        tools={item["name"]:item for item in (await rpc("tools/list",{}))["tools"]}
+        assert set(tools)=={"read_calendar","read_finance","read_finance_cash"}
+        assert tools["read_finance_cash"]["annotations"]["readOnlyHint"]
+        async def call(name,arguments):
+            reply=await rpc("tools/call",{"name":name,"arguments":arguments})
+            assert not reply.get("isError"),reply
+            return json.loads(reply["content"][0]["text"])
+        args={"resource":"operations","query":{"day":"2026-12-14"}}
+        own=await call("read_finance",args)
+        all_cash=await call("read_finance_cash",args)
+        assert own["scope"]=="mine" and own["total"]==100
+        assert all_cash["scope"]=="all" and all_cash["total"]==350 and all_cash["count"]==2
+        assert all_cash["daily"]["received_minor"]==35000
+        kpi=await call("read_calendar",{"resource":"creation_statistics","query":{"date_from":"2026-12-14","date_to":"2026-12-14"}})
+        assert kpi["total"]==1 and kpi["items"][0]["created_by"]=="other"
+
+
+@pytest.mark.asyncio
+async def test_conversion_routes_keep_creator_from_authenticated_actor(synthetic, monkeypatch):
+    from crm.models.lead import Lead
+    from crm.models.client import Client
+    from crm.services.integration_service import IntegrationService
+    from crm.services import integration_service as integration_module
+    from services import notification_sender
+    from unittest.mock import AsyncMock
+    db,_=synthetic
+    await seed(db)
+    async def resolve(db, booking):
+        return {**booking, "appointment_date":"2026-12-14","appointment_time":"10:00","end_time":"10:30"}
+    monkeypatch.setattr(integration_module,"resolve_booking_time",resolve)
+    monkeypatch.setattr(notification_sender,"notify_created_appointment",AsyncMock())
+    service=IntegrationService(db)
+    service.lead_service.get_lead_by_id=AsyncMock(return_value=Lead(id="lead",first_name="Synthetic",phone="+77000000003",source="phone"))
+    service.lead_service.convert_to_client=AsyncMock()
+    service.client_service.create_client=AsyncMock(return_value=SimpleNamespace(id="client"))
+    service.client_service.link_to_hms_patient=AsyncMock()
+    actor=SimpleNamespace(id="registrar",role="administrator")
+    body={"doctor_id":"doctor","appointment_date":"2026-12-14","appointment_time":"10:00","created_by":"forged"}
+    first=await service.convert_lead_to_patient("lead",True,True,body.copy(),creator=actor)
+    service.client_service.get_client_by_id=AsyncMock(return_value=Client(id="client-two",first_name="Synthetic",last_name="Client",phone="+77000000004"))
+    second=await service.convert_client_to_hms_patient("client-two",True,body.copy(),creator=actor)
+    for result in (first,second):
+        saved=await db.appointments.find_one({"id":result["appointment_id"]})
+        assert saved["created_by"]=="registrar" and saved["creation_source"]=="staff"
