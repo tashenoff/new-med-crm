@@ -94,3 +94,38 @@ test('service summary keeps actual debt even when other receipts create an overp
  assert.equal(byText(ui.body,'tbody tr','Fully paid fixture'),undefined);
  assert.match(ui.body.textContent,/30\s*₸/);
 });
+
+test('warehouse and marketplace writes stay opt-in and dependent on their read permissions',async context=>{
+ const section=(key,group,action=false,available=true,action_kind='read')=>({key,group,allowed:true,available,action,action_kind,title:key});
+ const sections=[section('marketplace','Marketplace'),section('marketplace_transition','Marketplace',true,true,'transition'),section('warehouse','Warehouse',false,false),section('warehouse_operations','Warehouse',true,false,'inventory')];
+ const saved=[];
+ globalThis.mcpFixtureClient={get:async()=>({data:{sections,connections:[],url:'https://synthetic.invalid/mcp'}}),post:async(path,body)=>{saved.push(body);return {data:{token:'synthetic-key',url:'https://synthetic.invalid/mcp',connection:{id:'fixture'}}};}};
+ context.after(()=>delete globalThis.mcpFixtureClient);
+ const Card=await compile('../src/components/marketplace/McpMarketplaceCard.jsx');
+ const ui=await mount(context,Card,{},async()=>{throw Error('Network forbidden');});
+ await ui.click(byText(ui.body,'button','Настроить MCP'));
+ const get=text=>byText(ui.body,'label',text).querySelector('input');
+ await ui.click(byText(ui.body,'button','Выбрать все для чтения'));
+ assert.equal(get('Просмотр состояния маркетплейса').checked,true);
+ assert.equal(get('Склад, остатки, партии').checked,true);
+ assert.equal(get('Подключать, активировать').checked,false);
+ assert.equal(get('Проводить приход').checked,false);
+ await ui.click(get('Склад, остатки, партии'));
+ await ui.click(get('Проводить приход'));
+ assert.equal(get('Склад, остатки, партии').checked,true);
+ await ui.click(get('Склад, остатки, партии'));
+ assert.equal(get('Проводить приход').checked,false);
+ await ui.click(get('Просмотр состояния маркетплейса'));
+ await ui.click(get('Подключать, активировать'));
+ assert.equal(get('Просмотр состояния маркетплейса').checked,true);
+ await ui.click(get('Проводить приход'));
+ assert.equal(get('Склад, остатки, партии').checked,true);
+ assert.match(ui.body.textContent,/реальные операции склада/);
+ await ui.change(ui.body.querySelector('input[placeholder]'),'Synthetic warehouse');
+ const submit=byText(ui.body,'button','Создать ключ');
+ assert.ok(submit.disabled);
+ await ui.click(get('Я разрешаю этому подключению'));
+ assert.equal(submit.disabled,false);
+ await ui.click(submit);
+ assert.deepEqual(new Set(saved[0].sections),new Set(['marketplace','marketplace_transition','warehouse','warehouse_operations']));
+});
