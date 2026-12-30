@@ -1,5 +1,5 @@
 """Warehouse v1: separate physical ledger from the medical/financial ledger."""
-from fastapi import APIRouter, Body, Depends
+from fastapi import APIRouter, Body, Depends, Query
 from models.auth import UserRole, UserInDB
 from routers.auth import get_current_active_user
 from database import db
@@ -7,7 +7,8 @@ from permission_policy import has_permission
 from services.warehouse_ledger import WarehouseLedger, project, stock_rows, redact, fail, today, REASONS, dec, history_with_balances, active_consumptions
 from services.consultation_archive import ACTIVE_CONSULTATION_PLAN
 from decimal import Decimal
-from services.module_control import require_new_warehouse, warehouse_write
+from datetime import date
+from services.module_control import require_new_warehouse, warehouse_write, can_prepare_warehouse
 
 warehouse_router=APIRouter(tags=["Warehouse"])
 
@@ -60,6 +61,71 @@ async def state(user:UserInDB=Depends(get_current_active_user)):
                 for m in materials if m.get("balance",0) and not any(c["material_id"]==m["id"] for e in events if e["kind"]=="opening" for c in e.get("counts",[]))] if manager(user) else [],
         rooms=rooms,reasons=REASONS,can_manage=manager(user),can_patient_details=has_permission(user,"patients_view"),can_cost=manager(user) and has_permission(user,"finance_view")),user)
 
+@warehouse_router.get("/warehouse/reference")
+async def reference(user: UserInDB = Depends(get_current_active_user)):
+    access(user, "warehouse_view")
+    mode = await require_new_warehouse(db, user)
+    ledger = WarehouseLedger(db)
+    events = await ledger.events()
+    _, _, locations, suppliers, units = project(events)
+    scope = await location_scope(user, events)
+    rooms = await db.rooms.find({"is_active":{"$ne":False}},{"_id":0,"id":1,"name":1}).to_list(None) if manager(user) else []
+    return show({"mode":mode, "locations":[x for x in locations.values() if scope is None or x["id"] in scope],
+                 "suppliers":list(suppliers.values()) if manager(user) else [], "units":units, "rooms":rooms, "reasons":REASONS}, user)
+
+
+@warehouse_router.get("/warehouse/positions")
+async def positions(location_id: str | None = None, material_id: str | None = None,
+                    offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100),
+                    user: UserInDB = Depends(get_current_active_user)):
+    access(user, "warehouse_view")
+    mode = await require_new_warehouse(db, user)
+    ledger = WarehouseLedger(db)
+    events, materials = await ledger.events(), await ledger.materials()
+    scope = await location_scope(user, events)
+    rows = [r for r in stock_rows(events, materials, scope)
+            if (location_id is None or r["location_id"] == location_id)
+            and (material_id is None or r["material_id"] == material_id)]
+    return show({"mode": mode, "total": len(rows), "offset": offset,
+                 "rows": rows[offset:offset+limit]}, user)
+
+
+@warehouse_router.get("/warehouse/journal")
+async def journal(kind: str | None = None, location_id: str | None = None,
+                  material_id: str | None = None, supplier_id: str | None = None,
+                  date_from: date | None = None, date_to: date | None = None,
+                  before_id: int | None = Query(None, ge=1), limit: int = Query(25, ge=1, le=100),
+                  user: UserInDB = Depends(get_current_active_user)):
+    access(user, "warehouse_view")
+    await require_new_warehouse(db, user)
+    if date_from and date_to and date_from > date_to:
+        fail("Invalid date range")
+    ledger = WarehouseLedger(db)
+    events = await ledger.events()
+    scope = await location_scope(user, events)
+    rows = []
+    for e in reversed(history_with_balances(events)):
+        if e.get("kind") in {"supplier", "unit", "location"} or (kind and e["kind"] != kind):
+            continue
+        if (date_from and e["date"] < date_from.isoformat()) or (date_to and e["date"] > date_to.isoformat()):
+            continue
+        if supplier_id and e.get("supplier_id") != supplier_id:
+            continue
+        if material_id and not any(c.get("material_id") == material_id for c in [*e.get("changes",[]),*e.get("counts",[])]):
+            continue
+        locations = {e.get("location_id"), e.get("target_location_id")}
+        if ((before_id is not None and e["_id"] >= before_id) or
+            (location_id and location_id not in locations) or (scope is not None and not locations & scope)):
+            continue
+        if scope is not None:
+            e = dict(e, clinical=e.get("clinical") if (e.get("clinical") or {}).get("doctor_id")==user.doctor_id else None,
+                     changes=[c for c in e["changes"] if c["location_id"] in scope])
+        rows.append(e)
+        if len(rows) > limit:
+            break
+    return show({"events": rows[:limit], "next_before_id": rows[limit-1]["_id"] if len(rows) > limit else None}, user)
+
+
 ALLOWED={"operation_id","kind","location_id","target_location_id","supplier_id","date","lines","reason","employee","comment","original_id","name","room_id","contact"}
 LINE_FIELDS={"material_id","quantity","purchase_unit","pack_size","purchase_price","batch","expiry","expected_quantity","lot_id"}
 
@@ -90,13 +156,14 @@ async def record(command:dict=Body(...), user:UserInDB=Depends(get_current_activ
         fail("Операция доступна сотруднику склада",403)
     if kind=="reverse":
         access(user,"warehouse_delete")
+
     if kind in {"unit","location","supplier"} and kind!="supplier":
         access(user,"system_settings")
     if kind=="location" and command.get("room_id"):
         if not await db.rooms.find_one({"id":command["room_id"],"is_active":{"$ne":False}}):
             fail("Кабинет не найден")
     allowed={"active"}
-    if user.role==UserRole.SUPER_ADMIN and kind in {"location","supplier","unit","opening"}:
+    if can_prepare_warehouse(user) and kind in {"location","supplier","unit","opening"}:
         allowed.add("preparation")
     async with warehouse_write(db,allowed):
         ledger=WarehouseLedger(db)

@@ -22,7 +22,7 @@ from permission_policy import effective_permissions
 from routers.auth import get_current_active_user
 from services.module_control import module_mode
 from reporting.internal_principal import internal_principal
-from reporting.portal_catalog import SECTIONS, BY_KEY, PORTAL_TOOLS, PORTAL_ACCESS_PATH, PORTAL_CALL_PATH, PORTAL_TOKEN_PREFIX
+from reporting.portal_catalog import SECTIONS, BY_KEY, PORTAL_TOOLS, PORTAL_ACCESS_PATH, PORTAL_CALL_PATH, PORTAL_TOKEN_PREFIX, WAREHOUSE_KEYS, PREPARATION_KEYS, DEPENDENCIES
 from reporting.live_access import API_ORIGIN
 
 router = APIRouter(tags=["MCP marketplace"])
@@ -100,6 +100,8 @@ def validate_grant(body, permissions):
         fail(422, "INVALID_GRANT")
     if "whatsapp_reply" in selected and "whatsapp" not in selected:
         fail(422, "WHATSAPP_READ_REQUIRED")
+    if any(key in selected and dependency not in selected for key, dependency in DEPENDENCIES.items()):
+        fail(422, "REQUIRED_READ_SECTION")
     if any(not set(BY_KEY[key].permissions) <= permissions for key in selected):
         fail(403, "OWNER_PERMISSION_REQUIRED")
     return [section.key for section in SECTIONS if section.key in selected]
@@ -111,13 +113,24 @@ def public(row):
             "created_at": row["created_at"]}
 
 
+def available_section(key, mode):
+    return key not in WAREHOUSE_KEYS or mode=="active" or (mode=="preparation" and key in PREPARATION_KEYS)
+
+
+def effective_sections(selected, permissions, mode):
+    allowed = {item.key for item in SECTIONS if item.key in selected
+               and set(item.permissions) <= permissions and available_section(item.key, mode)}
+    # Preserve the old active-only warehouse grant unless the owner explicitly
+    # selects the new marketplace read scope for preparation access.
+    if mode == "preparation" and "marketplace" not in allowed:
+        allowed -= WAREHOUSE_KEYS
+    return [item for item in SECTIONS if item.key in allowed
+            and (item.key not in DEPENDENCIES or DEPENDENCIES[item.key] in allowed)]
+
+
 async def usable_sections(grant, permissions):
-    warehouse_active = await module_mode(db) == "active" if "warehouse" in grant["sections"] else False
-    selected = set(grant["sections"])
-    return [section for section in SECTIONS if section.key in selected
-            and set(section.permissions) <= permissions
-            and (section.key != "warehouse" or warehouse_active)
-            and (section.key != "whatsapp_reply" or "whatsapp" in selected)]
+    mode = await module_mode(db) if set(grant["sections"]) & WAREHOUSE_KEYS else None
+    return effective_sections(grant["sections"], permissions, mode)
 
 
 @router.get("/api/modules/mcp")
@@ -129,17 +142,15 @@ async def marketplace(response: Response, user=Depends(get_current_active_user))
         {"token_hash": 0}).sort("created_at", -1).limit(MAX_CONNECTIONS).to_list(MAX_CONNECTIONS)
     rows += await db.mcp_connections.find({**base, "$or": [{"active": False}, {"expires_at": {"$lte": now()}}]},
         {"token_hash": 0}).sort("created_at", -1).limit(20).to_list(20)
-    active_mode = await module_mode(db) == "active"
+    mode = await module_mode(db)
     return {"url": API_ORIGIN + "/api/reporting/mcp",
             "sections": [{"key": item.key, "group": item.group, "title": item.title, "action": item.action, "action_kind": item.action_kind,
                           "allowed": set(item.permissions) <= permissions,
-                          "available": item.key != "warehouse" or active_mode}
+                          "available": available_section(item.key, mode)}
                          for item in SECTIONS],
             "connections": [{**public(row), "effective_sections": [
-                item.key for item in SECTIONS if row.get("active") and row["expires_at"] > now()
-                and item.key in row["sections"] and set(item.permissions) <= permissions
-                and (item.key != "warehouse" or active_mode)
-                and (item.key != "whatsapp_reply" or "whatsapp" in row["sections"])
+                item.key for item in effective_sections(row["sections"], permissions, mode)
+                if row.get("active") and row["expires_at"] > now()
             ]} for row in rows]}
 
 
@@ -281,7 +292,7 @@ async def read_resource(request, section, arguments, grant, current, sections):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=request.app), base_url="http://mcp-internal",
                                  follow_redirects=False, timeout=15) as client:
         with internal_principal(user, clinic_cash=(section.key == "finance_cash" and
-                path == "/api/reports/services-report/operations")) as credential:
+                path == "/api/reports/services-report/operations"), warehouse_preparation=section.key=="warehouse") as credential:
             async with client.stream("GET", path, params=query, headers={"Authorization": "Bearer " + credential}) as result:
                 if result.status_code != 200:
                     fail(result.status_code if result.status_code in {400, 401, 403, 404, 409, 422} else 503,
@@ -354,7 +365,10 @@ async def call(body: ToolRequest, request: Request, response: Response):
     section = PORTAL_TOOLS.get(body.name)
     if section is None or section not in sections:
         fail(403, "FORBIDDEN")
-    if section.mutation:
+    if section.workflow:
+        from .workflow_actions import run_workflow
+        result = await run_workflow(request, section, body.arguments, grant, current, sections, db, clinic_id())
+    elif section.mutation:
         from .catalog_actions import mutate_catalog
         result = await mutate_catalog(request, section, body.arguments, grant, current, db, clinic_id())
     elif section.action:

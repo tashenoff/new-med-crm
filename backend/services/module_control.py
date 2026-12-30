@@ -5,6 +5,10 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from fastapi import HTTPException
 from models.auth import UserRole
+from reporting.internal_principal import warehouse_preparation_allowed
+
+def can_prepare_warehouse(user):
+    return user.role == UserRole.SUPER_ADMIN or warehouse_preparation_allowed(user)
 
 KEY="warehouse_v2"
 MODES={"legacy","preparation","active","paused"}
@@ -28,7 +32,7 @@ async def module_mode(db):
     return (await module_record(db))["mode"]
 
 def new_warehouse_visible(mode,user):
-    return mode=="active" or (mode=="preparation" and user.role==UserRole.SUPER_ADMIN)
+    return mode=="active" or (mode=="preparation" and can_prepare_warehouse(user))
 
 async def require_new_warehouse(db,user,clinical=False):
     mode=await module_mode(db)

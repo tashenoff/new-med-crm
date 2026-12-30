@@ -17,7 +17,7 @@ from services.warehouse_ledger import WarehouseLedger, project, stock_rows
 from routers.warehouse import location_scope
 from decimal import Decimal
 from fastapi import HTTPException
-from services.module_control import module_mode, new_warehouse_visible, warehouse_write
+from services.module_control import module_mode, new_warehouse_visible, warehouse_write, can_prepare_warehouse
 
 materials_router = APIRouter(tags=["Materials"])
 
@@ -70,7 +70,7 @@ async def create_material(
     service: MaterialService = Depends(get_material_service)
 ):
     """Создать новый материал"""
-    async with warehouse_write(db,{"active","preparation"} if current_user.role==UserRole.SUPER_ADMIN else {"active"}) as mode:
+    async with warehouse_write(db,{"active","preparation"} if can_prepare_warehouse(current_user) else {"active"}) as mode:
         return await service.create_material(material_data,legacy=mode=="legacy")
 
 
@@ -82,7 +82,7 @@ async def update_material(
     service: MaterialService = Depends(get_material_service)
 ):
     """Обновить материал"""
-    async with warehouse_write(db,{"active","preparation"} if current_user.role==UserRole.SUPER_ADMIN else {"active"}) as mode:
+    async with warehouse_write(db,{"active","preparation"} if can_prepare_warehouse(current_user) else {"active"}) as mode:
         return await service.update_material(material_id, material_update,legacy=mode=="legacy")
 
 
@@ -93,7 +93,7 @@ async def delete_material(
     service: MaterialService = Depends(get_material_service)
 ):
     """Удалить материал (soft delete)"""
-    async with warehouse_write(db,{"active","preparation"} if current_user.role==UserRole.SUPER_ADMIN else {"active"}) as mode:
+    async with warehouse_write(db,{"active","preparation"} if can_prepare_warehouse(current_user) else {"active"}) as mode:
         ledger=WarehouseLedger(db)
         events=await ledger.events()
         lots, balances, *_ = project(events)
@@ -104,7 +104,7 @@ async def delete_material(
         if m.balance and not any(c["material_id"]==material_id for e in events if e["kind"]=="opening" for c in e.get("counts",[])):
             from fastapi import HTTPException
             raise HTTPException(409, "Сначала сверить старый остаток")
-        return await service.delete_material(material_id, deleted_by=current_user.email)
+        return await service.delete_material(material_id, deleted_by=current_user.email or current_user.id)
 
 
 @materials_router.post("/materials/{material_id}/restore", response_model=Material)
@@ -114,7 +114,7 @@ async def restore_material(
     service: MaterialService = Depends(get_material_service)
 ):
     """Восстановить удалённый материал"""
-    async with warehouse_write(db,{"active","preparation"} if current_user.role==UserRole.SUPER_ADMIN else {"active"}):
+    async with warehouse_write(db,{"active","preparation"} if can_prepare_warehouse(current_user) else {"active"}):
         return await service.restore_material(material_id)
 
 

@@ -38,7 +38,7 @@ def build_server(adapter, demo=False, *, connected=False):
             for spec in REGISTRY.values()
         ]
         tools.extend(types.Tool(name=name, description=spec.description, inputSchema=spec.schema,
-            annotations={"readOnlyHint": not spec.action, "destructiveHint": spec.action_kind == "delete",
+            annotations={"readOnlyHint": not spec.action, "destructiveHint": spec.action_kind in {"delete","transition","inventory","reverse"},
                          "idempotentHint": spec.action_kind in {"read", "reply"}, "openWorldHint": spec.action_kind == "reply"})
             for name, spec in PORTAL_TOOLS.items())
         allowed = await adapter.list_names()

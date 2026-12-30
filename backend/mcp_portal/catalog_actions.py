@@ -139,7 +139,7 @@ async def mutate_catalog(request, section, arguments, grant, current, db, clinic
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=request.app), base_url="http://mcp-internal",
                                      follow_redirects=False, timeout=15) as client:
-            with internal_principal(user) as credential:
+            with internal_principal(user, warehouse_preparation=section.key.startswith("warehouse_material_")) as credential:
                 async with client.stream(verb, path, json=body, headers={"Authorization":"Bearer "+credential}) as response:
                     if response.status_code not in (200, 201):
                         status = response.status_code

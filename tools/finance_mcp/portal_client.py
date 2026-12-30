@@ -20,7 +20,8 @@ async def read_json(response, maximum):
             code=None
         if isinstance(code,str) and code in {"REPLY_ALREADY_ATTEMPTED","REPLY_DELIVERY_UNKNOWN","CATALOG_OPERATION_REJECTED",
                     "CATALOG_RECORD_NOT_FOUND","CATALOG_RECORD_INACTIVE","CATALOG_OPERATION_ALREADY_ATTEMPTED",
-                    "CATALOG_OUTCOME_UNKNOWN","INVALID_ARGUMENTS","NARROW_FILTERS_REQUIRED","AUTH_REQUIRED","FORBIDDEN"}:
+                    "CATALOG_OUTCOME_UNKNOWN","WAREHOUSE_OPERATION_ALREADY_ATTEMPTED","WAREHOUSE_CONFLICT_RECHECK",
+                    "WAREHOUSE_OPERATION_REJECTED","WAREHOUSE_OUTCOME_UNKNOWN","INVALID_ARGUMENTS","NARROW_FILTERS_REQUIRED","AUTH_REQUIRED","FORBIDDEN"}:
             raise ReportError(code)
         if response.status_code in (401,403):
             raise ReportError("AUTH_REQUIRED" if response.status_code==401 else "FORBIDDEN")

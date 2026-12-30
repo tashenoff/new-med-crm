@@ -129,6 +129,22 @@ DIRECTORY_TARGETS = MappingProxyType({
 DOCTOR_RATE_TARGETS = MappingProxyType({
     "doctor_rate": Target("/api/doctors", "doctors", DoctorRateFields, ()),
 })
+class WarehouseThresholdFields(Closed):
+    warehouse_name: Name
+    min_stock: Money = 0
+
+class MaterialFields(Closed):
+    name: Name | None = None
+    unit: Name | None = None
+    barcode: Text | None = None
+    material_type: Name | None = None
+    is_product: StrictBool | None = None
+    warehouses: list[WarehouseThresholdFields] | None = Field(None, max_length=100)
+
+MATERIAL_TARGETS = MappingProxyType({
+    "material": Target("/api/materials", "materials", MaterialFields, ("name", "unit")),
+})
+
 ROOM_TARGETS = MappingProxyType({
     "room": Target("/api/rooms", "rooms", RoomFields, ("name",)),
 })
@@ -145,6 +161,12 @@ class Mutation:
     def description(self):
         if self.confirm_required:
             return ("Update one existing doctor compensation tariff. Resource doctor_rate, exact doctor id, confirmed=true. Main payment_type percentage/fixed/hybrid/monthly; payment_value is percent, KZT per completed occurrence, or monthly KZT respectively. Hybrid requires hybrid_percentage_value. Consultation mode none/inherit/separate; separate requires explicit consultation tariff. Does not change service assignments or historical accounting events. Read rates first, only change explicitly authorized settings, use one UUID operation_id per action.")
+        if set(self.targets) == {"material"}:
+            return (f"{self.operation.capitalize()} one warehouse material catalog entry (resource=material). "
+                    "Create requires name and unit; fields include barcode, material_type, is_product and "
+                    "warehouses=[{warehouse_name, min_stock}]. Never set balance or inventory directly. "
+                    "Archive only with confirmed=true and zero remaining stock; restore via restore_warehouse_material. "
+                    "Use the exact material id for edits/archive and reuse one UUID operation_id on retry.")
         details = "; ".join(f"{key}: fields {', '.join(target.model.model_fields)}"
                             for key, target in self.targets.items())
         return (f"{self.operation.capitalize()} one explicitly selected clinic catalog record. Resources: {details}. "

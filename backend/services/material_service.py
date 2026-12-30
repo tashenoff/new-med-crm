@@ -2,6 +2,7 @@
 Material service - business logic for warehouse materials
 """
 from datetime import datetime
+import re
 from typing import List, Optional
 
 from fastapi import HTTPException
@@ -39,7 +40,7 @@ class MaterialService:
 
     async def create_material(self, material_data: MaterialCreate, *, legacy=False) -> Material:
         existing = await self.db.materials.find_one({
-            "name": {"$regex": f"^{material_data.name}$", "$options": "i"},
+            "name": {"$regex": f"^{re.escape(material_data.name)}$", "$options": "i"},
             "is_active": True
         })
         if existing:

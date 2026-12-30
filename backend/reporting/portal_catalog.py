@@ -5,7 +5,8 @@ credentials, destructive settings operations and uncontrolled sends are absent.
 """
 from dataclasses import dataclass
 from types import MappingProxyType
-from .catalog_mutations import Mutation, LAB_TARGETS, PRICE_TARGETS, DIRECTORY_TARGETS, ROOM_TARGETS, DOCTOR_RATE_TARGETS
+from .catalog_mutations import Mutation, LAB_TARGETS, PRICE_TARGETS, DIRECTORY_TARGETS, ROOM_TARGETS, DOCTOR_RATE_TARGETS, MATERIAL_TARGETS
+from .warehouse_actions import Workflow, MARKETPLACE_READ, MARKETPLACE_CHANGE, PHYSICAL, CONFIGURE, REVERSE, RESTORE
 
 PORTAL_ACCESS_PATH = "/api/reporting/portal/access"
 PORTAL_CALL_PATH = "/api/reporting/portal/call"
@@ -22,29 +23,43 @@ class Section:
     resources: dict[str, str]
     action: bool = False
     mutation: Mutation | None = None
+    workflow: Workflow | None = None
 
     @property
     def tool_name(self):
+        if self.workflow:
+            return self.workflow.tool
         return self.mutation.tool if self.mutation else (REPLY_TOOL if self.action else "read_" + self.key)
 
     @property
     def action_kind(self):
+        if self.workflow:
+            return self.workflow.action_kind
         return self.mutation.operation if self.mutation else ("reply" if self.action else "read")
 
     @property
     def description(self):
+        if self.workflow:
+            return self.workflow.description
         if self.mutation:
             return self.mutation.description
         if self.action:
             return ("Reply through the clinic's existing WhatsApp/Wazzup connection to an existing inbound "
                     "message ID. Sends a real customer message; only when explicitly granted. "
                     "One reply per inbound message; retry never sends twice.")
+        if self.key == "warehouse":
+            return ("Read Warehouse 2.0. Use reference for locations/suppliers/units/reasons; positions for bounded balances and lots; "
+                    "journal with kind=inventory for actual inventory counts (use before_id for further pages). "
+                    "The older inventories/inventory resources are legacy documents, not Warehouse 2.0 counts. "
+                    "stock is the complete state and may be too large. Call resource=catalog for supported filters.")
         return f"Read {self.title}. Resources: " + "; ".join(
             f"{name} ({path})" for name, path in self.resources.items()
         ) + ". Use resource catalog for parameter names. Supply path values and supported query filters. No arbitrary URLs."
 
     @property
     def schema(self):
+        if self.workflow:
+            return self.workflow.schema
         if self.mutation:
             return self.mutation.schema
         if self.action:
@@ -66,7 +81,8 @@ def section(key, group, title, required_permissions, **resources):
 def mutation_sections(key, group, title, targets, permission_family):
     return tuple(Section(
         f"{key}_{operation}", group, f"{operation.capitalize()} {title}",
-        (permission_family + "_view", permission_family + ("_delete" if operation == "delete" else "_edit")),
+        (permission_family + "_view", permission_family + ("_delete" if operation == "delete" else "_edit"))
+        + (("warehouse_edit",) if permission_family=="warehouse" and operation=="delete" else ()),
         MappingProxyType({}), True, Mutation(f"{verb}_{key}", operation, targets)
     ) for operation, verb in (("create", "create"), ("edit", "update"), ("delete", "delete")))
 
@@ -146,14 +162,36 @@ SECTIONS = (
         statistics="/api/crm/sources/statistics/summary", configuration="/api/crm/sources/configuration/catalog"),
     section("telephony", "CRM", "Call records", "crm_view",
         calls="/api/telephony/calls", phone_calls="/api/telephony/calls/{phone}"),
+    Section("marketplace", "Marketplace", "Warehouse module state and activation readiness",
+        ("system_settings", "warehouse_view"), MappingProxyType({}), workflow=MARKETPLACE_READ),
+    Section("marketplace_transition", "Marketplace", "Connect, prepare, activate, pause or resume Warehouse",
+        ("system_settings", "warehouse_view", "warehouse_edit"), MappingProxyType({}), True, workflow=MARKETPLACE_CHANGE),
     section("warehouse", "Warehouse", "Warehouse stock, lots, movements and inventories", "warehouse_view",
-        stock="/api/warehouse/state", materials="/api/materials", needs_attention="/api/materials/needs-attention",
+        stock="/api/warehouse/state", reference="/api/warehouse/reference", positions="/api/warehouse/positions", journal="/api/warehouse/journal",
+        materials="/api/materials", needs_attention="/api/materials/needs-attention",
         inventories="/api/inventories", inventory="/api/inventories/{inventory_id}"),
+    *mutation_sections("warehouse_material", "Warehouse", "warehouse material (catalog only, no balances)", MATERIAL_TARGETS, "warehouse"),
+    Section("warehouse_material_restore", "Warehouse", "Restore archived material",
+        ("warehouse_view", "warehouse_edit","warehouse_delete"), MappingProxyType({}), True, workflow=RESTORE),
+    Section("warehouse_operations", "Warehouse", "Post receipts, opening counts, transfers, writeoffs and inventory counts",
+        ("warehouse_view","warehouse_edit"), MappingProxyType({}), True, workflow=PHYSICAL),
+    Section("warehouse_configuration", "Warehouse", "Create locations, suppliers and units",
+        ("warehouse_view","warehouse_edit","system_settings"), MappingProxyType({}), True, workflow=CONFIGURE),
+    Section("warehouse_reversal", "Warehouse", "Reverse an existing non-clinical writeoff",
+        ("warehouse_view","warehouse_edit","warehouse_delete"), MappingProxyType({}), True, workflow=REVERSE),
     section("broadcast", "WhatsApp", "Broadcast templates and channels (read only)", "crm_view broadcast_view",
         templates="/api/wazzup/templates", channels="/api/wazzup/channels"),
     section("whatsapp", "WhatsApp", "Existing CRM WhatsApp chats and message history", "crm_view",
         chats="/api/wazzup/chats", chat="/api/wazzup/chats/{phone}", history="/api/wazzup/messages/history/{phone}"),
     Section("whatsapp_reply", "WhatsApp", "Reply to existing customer messages", ("crm_view", "crm_edit"), MappingProxyType({}), True),
 )
+WAREHOUSE_KEYS = frozenset(item.key for item in SECTIONS if item.group == "Warehouse")
+PREPARATION_KEYS = WAREHOUSE_KEYS - {"warehouse_reversal"}
+DEPENDENCIES = MappingProxyType({
+    **{key: "warehouse" for key in WAREHOUSE_KEYS if key != "warehouse"},
+    "marketplace_transition": "marketplace",
+    "whatsapp_reply": "whatsapp",
+})
+
 BY_KEY = MappingProxyType({item.key: item for item in SECTIONS})
 PORTAL_TOOLS = MappingProxyType({item.tool_name: item for item in SECTIONS})
